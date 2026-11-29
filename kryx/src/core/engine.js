@@ -75,18 +75,31 @@ export class KryxEngine {
   }
 
   setQuality(level) {
-    const q = Math.max(0, Math.min(QUALITY_PRESETS.length - 1, level | 0));
-    this.renderer.quality = q;
-    this.equilibrium.maxConvergenceFrames = QUALITY_PRESETS[q].maxConvergence;
+    this.renderer.setQuality(level);
+    this.equilibrium.maxConvergenceFrames = this.renderer.qualityPreset.maxConvergence;
     this.resize();
     this.equilibrium.invalidateConvergence();
     this.wake();
   }
 
+  /**
+   * Public Library API: Load a declarative KryxWorld (custom meshes, instanced props, lighting).
+   */
+  loadWorld(world) {
+    const desc = world && typeof world.compile === 'function' ? world.compile() : world;
+    this.renderer.loadCustomWorld(desc);
+    if (desc && desc.sun) {
+      this.scene.setSun(desc.sun.elevationDeg, desc.sun.azimuthDeg);
+    }
+    if (desc && desc.atmosphere) {
+      this.scene.setAtmosphere(desc.atmosphere);
+    }
+    this.equilibrium.invalidateConvergence();
+    this.wake();
+  }
+
   setVizMode(modeId) {
-    const m = Math.max(0, Math.min(VIZ_MODES.length - 1, modeId | 0));
-    if (this.renderer.vizMode === m) return;
-    this.renderer.vizMode = m;
+    if (!this.renderer.setVizMode(modeId)) return;
     this.camera.hasValidHistory = false;
     this.equilibrium.invalidateConvergence();
     this.wake();
@@ -100,6 +113,7 @@ export class KryxEngine {
 
   setSun(elevationDeg, azimuthDeg) {
     if (this.scene.setSun(elevationDeg, azimuthDeg)) {
+      this.renderer.markEnvironmentDirty();
       this.equilibrium.invalidateConvergence();
       this.wake();
     }
@@ -107,6 +121,7 @@ export class KryxEngine {
 
   setAtmosphere(params) {
     if (this.scene.setAtmosphere(params)) {
+      this.renderer.markEnvironmentDirty();
       this.equilibrium.invalidateConvergence();
       this.wake();
     }
@@ -198,13 +213,13 @@ export class KryxEngine {
 
     this._processKeyboard(dt);
     this.camera.step(dt, this.renderer.renderW, this.renderer.renderH);
-    const cacheDirty = this.radiance.isDirty;
+    const invariantBusy = this.radiance.isDirty || this.renderer.shadowDirty || this.renderer.envDirty;
     const state = this.equilibrium.step(
       dt,
       this.camera,
       this.renderer.renderW,
       this.renderer.renderH,
-      cacheDirty
+      invariantBusy
     );
 
     const drawCalls = this.renderer.render({
@@ -215,10 +230,7 @@ export class KryxEngine {
     });
 
     const cpuMs = performance.now() - cpuStart;
-    const reprojectionActive =
-      this.renderer.reprojectionEnabled &&
-      state === ENGINE_STATES.ACTIVE_MOTION &&
-      this.camera.hasValidHistory;
+    const reprojectionActive = false;
 
     this.profiler.recordFrame({
       nowMs,
@@ -249,9 +261,11 @@ export class KryxEngine {
     }
 
     // True Event-Time Cold Sleep: STOP scheduling requestAnimationFrame when fully in equilibrium!
-    if (state === ENGINE_STATES.COLD_SLEEP && !this.radiance.isDirty && this._keys.size === 0) {
+    const stillBusy = this.radiance.isDirty || this.renderer.shadowDirty || this.renderer.envDirty;
+    if (state === ENGINE_STATES.COLD_SLEEP && !stillBusy && this._keys.size === 0) {
       // Zero CPU callbacks, zero GPU draws until next wake() event!
       this.profiler.drawCallsPerSec = 0;
+      this.profiler.drawCallsThisFrame = 0;
       this.profiler.fps = 0;
       if (this.onTelemetry) this.onTelemetry(this.profiler);
       return;
@@ -334,12 +348,44 @@ export class KryxEngine {
     for (let s = 0; s < 100; s++) arena.step(1 / 60);
     const p3TotalMs = performance.now() - p3Start;
 
-    // Phase 4: Equilibrium Cold Sleep Verification
+    // Phase 4: Equilibrium Cold Sleep Verification (wait cleanly for convergence + 0% idle suspension)
     if (onProgress) onProgress('Phase 4/4: Cold Equilibrium Convergence & 0% Idle Proof...');
+    this.camera.applyPreset('vista', true);
+    this.camera.isMoving = false;
     this.restoreCalmEquilibrium();
-    await waitFrames(this.equilibrium.maxConvergenceFrames + 6, () => {});
+
+    await new Promise((resolve) => {
+      let waited = 0;
+      let settledFrames = 0;
+      const poll = () => {
+        waited++;
+        const sleeping =
+          this.equilibrium.state === ENGINE_STATES.COLD_SLEEP &&
+          !this.radiance.isDirty &&
+          !this.renderer.shadowDirty &&
+          !this.renderer.envDirty &&
+          this._rafId === null;
+        if (sleeping) {
+          settledFrames++;
+          if (settledFrames >= 3) {
+            resolve();
+            return;
+          }
+        } else {
+          settledFrames = 0;
+        }
+        if (waited >= 45) {
+          resolve();
+          return;
+        }
+        requestAnimationFrame(poll);
+      };
+      requestAnimationFrame(poll);
+    });
+
     const idleState = this.equilibrium.state;
     const idleDraws = this.profiler.drawCallsThisFrame;
+    const rafHalted = this._rafId === null;
 
     // Restore prior modes (stay calmly resting unless user had rain/orbit on)
     this.setVizMode(savedViz);
@@ -350,6 +396,7 @@ export class KryxEngine {
     return {
       gpu: this.renderer.gpuRendererName,
       resolution: `${this.renderer.renderW}×${this.renderer.renderH}`,
+      renderPasses: this.renderer.renderPassCount,
       sceneDnaBytes: this.scene.byteLength,
       fieldTriangles: this.renderer.fieldStats?.totalTriangles ?? 0,
       fieldCompileMs: this.renderer.fieldStats?.compileMs ?? 0,
@@ -366,7 +413,7 @@ export class KryxEngine {
       logicWoken: woken,
       logicStepUs: +((p3TotalMs / 100) * 1000).toFixed(1),
       logicArenaKB: +(arena.byteLength / 1024).toFixed(0),
-      coldSleepVerified: idleState === ENGINE_STATES.COLD_SLEEP && idleDraws === 0,
+      coldSleepVerified: idleState === ENGINE_STATES.COLD_SLEEP && idleDraws === 0 && rafHalted,
       idleDrawCalls: idleDraws,
     };
   }

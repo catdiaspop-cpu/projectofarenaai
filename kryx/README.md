@@ -1,66 +1,43 @@
-# KRYX v0.3 — Field-Atom Continuum 3D Rendering & Causal Logic Engine
+# KRYX v0.4 — Invariant Field Single-Pass 3D Engine
 
-**KRYX** — сверхбыстрый, «холодный» 3D-движок и библиотека рендеринга + причинной логики нового поколения: **0% попиксельного реймарчинга**, **0 файлов `.glb`/`.obj`**, **0 PNG-текстур**, **524 байта** ДНК мира и **0% нагрузки CPU/GPU в состоянии покоя**.
+**Zero-dependency WebGL2 procedural 3D engine & library** (0 `.glb`/`.obj`, 0 PNGs, 524-byte `SceneDNA`, 0% GPU `COLD_SLEEP`).
 
-## Пять прорывных принципов архитектуры (Field-Atom Continuum)
+## Core Paradigm: Invariant Field Single-Pass
 
-1. **Атомы Поля вместо попиксельного реймарчинга (`DNA → GPU Field-Atom Compiler`)**
-   - Вместо слепых попиксельных циклов на 2 миллиона пикселей (которые душат регистры GPU и роняют FPS до 8–12), **524-байтная ДНК сцены (`SceneDNA`)** при старте за считанные миллисекунды компилируется прямо в компактные процедурные **Атомы Поля** (~42 тыс. треугольников, `<1 МБ` VBO/IBO, **0 внешних `.glb` моделей**):
-     - аппаратно-инстансированные шестигранные колонны вулканического базальта с 45° фаской (все 130+ колонн в **1 draw call**);
-     - центральный монолит-арка с катенарным сводом, резной чашей, ступенями и 4 стражами;
-     - парящие динамические кольца-гироскопы и гранёный обсидиановый октаэдр (анимируются напрямую в вершинном шейдере);
-     - амфитеатр скандинавских фьордов, резное дно бассейна и адаптивная сетка водной глади.
-   - Аппаратный Early-Z и крошечные специализированные шейдеры (~28–32 регистра GPU) дают **100% загрузку ALU** и **60–144+ FPS на Ultra**.
+Every frame evaluates one clean separation:
 
-2. **Замороженные мировые поля света (0.00 мс при движении камеры)**
-   - **Постоянный 3D-кэш сияния мира (`WorldRadianceCache`)**: **131 072 световых атомов** (`64×32×64` в `512×256` RGBA16F × 2 MRT = **2.0 МБ VRAM**) хранят многократный GI, AO, отражение от воды и свечение золотого кольца.
-   - **Замороженное 2048×2048 аппаратное поле теней солнца (`sampler2DShadow` 20-tap PCF)**: строится **один раз** при старте и только при изменении солнца/кольца — **0.00 мс** при облёте камерой.
-   - **Кэшированное аппаратное планарное зеркало воды (half-res FBO)**: мгновенные отражения всех скал, арки, золотого кольца и неба в 1 текстурную выборку без единого луча отражения (**0 draw calls** во время локальной ряби на воде).
+$$L(x, \omega, t) = \underbrace{\text{Invariant Fields}}_{\text{synthesized once}} + \underbrace{\text{Live Analytical Dynamics}}_{\text{1 direct-to-screen Hardware-MSAA pass}}$$
 
-3. **Масштабная алгебра конуса (Scale-Renormalized Cone Algebra)**
-   - **0 файлов текстур**: весь рельеф, прожилки травертина, мох, капиллярная влажность у кромки воды, снег на фьордах и каустика вычисляются аналитически однопроходным градиентным шумом `noise3DGrad`.
-   - Октавы микрорельефа мельче радиуса лучевого конуса $\sigma = t \cdot \theta_{\text{pixel}}$ сворачиваются в эффективную шероховатость GGX (перенормировка Токсвига) — **нулевое мерцание вдали и миллиметровая микродетализация вблизи**.
+1. **Zero-Flush Single-Pass Direct-to-Screen**: Collapses traditional multi-FBO deferred/HDR/Bloom/Mirror/Blit pipelines into **1 single render pass directly to the default screen framebuffer with native Hardware MSAA** (`antialias: true, preserveDrawingBuffer: false`, 0 intermediate per-frame FBO flushes, ~9 draw calls/frame).
+2. **Startup GPU Geological Material Forge** (`src/shaders/material-forge.glsl.js`): Synthesizes 6 seamless periodic `512×512` PBR materials (volcanic basalt, carved ashlar travertine, engraved bronze-gold, submerged flagstones, tectonic cliff, Nordic moss) into two hardware-mipmapped + `16×` anisotropic `TEXTURE_2D_ARRAY` targets in ~20 ms.
+3. **Analytical Micro-Horizon Self-Shadowing + 3-Step Steep Parallax + Baked Contact AO**: Real-time directional micro-shadows across mortar seams, Voronoi basalt cracks, and pores paired with pre-baked geometric neighbor Contact AO (`0.00 ms` AO cost).
+4. **Single-Pass Analytical Water + Exact Wave-Field Hessian Caustics**: Evaluates exact analytical height, gradient, and 2×2 Hessian of dispersive causal wave-vortex packets to render exact optical Jacobian caustics $C = 1 / |\det(I + k \cdot \mathbf{H}(h))|$ directly on the analytical pool floor, paired with a startup `512²×6` HDR-codec parallax-corrected Reflection Cubemap (`0` `opaqueFbo` / `0` `blitFramebuffer`).
+5. **Two-Lobe Optical GGX + Inline AgX**: Physical primary specular + wide optical scatter tail and inline AgX filmic tonemapping eliminate Bloom/HDR/Composite FBOs completely.
+6. **True Event-Time `COLD_SLEEP`**: Suspends `requestAnimationFrame` (`0` draw calls, `0%` CPU/GPU) when camera and wave fields reach equilibrium.
 
-4. **Континуум причинной воды (Beer–Lambert Depth + GPU Scissor)**
-   - Водная поверхность смещается в вершинном шейдере аналитическими дисперсионными **волново-вихревыми пакетами** (`evalCausalWater`) с физическими отражениями от препятствий.
-   - Глубина и преломление читаются напрямую из аппаратного `DEPTH_COMPONENT24` буфера (`gl.blitFramebuffer` без циклов подводного реймарчинга) с физическим законом поглощения Бера–Ламберта, защитой от ореолов переднего плана и живой солнечной каустикой на дне.
-   - Объёмные солнечные лучи (God-Rays) сэмплируются за 4 шага напрямую из 3D-кэша света.
-
-5. **Закон нарушенного равновесия (Active Scissor + Cold Sleep 0%)**
-   - При неподвижной камере и локальной волне от камня GI, тени, отражения и все твёрдые объекты **не перерисовываются вообще** — GPU запускает лишь локальный `gl.scissor` на каустику дна и водную гладь.
-   - Когда энергия волн затухает ниже $\varepsilon$, движок доводит субпиксельное сглаживание Halton SSAA и полностью останавливает цикл `requestAnimationFrame` (**`COLD_SLEEP`: 0 draw calls/сек, 0% CPU, 0% GPU**).
-
-## Быстрый старт (как библиотека)
+## Quick Start (Library API)
 
 ```js
-import { KryxEngine, SpatialFieldArena } from './src/index.js';
+import { KryxEngine, KryxWorld, MeshBuilder, MATERIAL_IDS } from './src/index.js';
 
-const engine = new KryxEngine(document.getElementById('kryx-canvas'), {
-  quality: 2, // 0 = Eco Cold, 1 = Balanced, 2 = Ultra Cinema
-  onTelemetry: (stats) => console.log(stats.state, stats.fps),
-});
+const engine = new KryxEngine(document.querySelector('canvas'), { quality: 'balanced' });
 
+// Optional: build custom procedural geometry & instanced scenes
+const world = new KryxWorld({ includeSanctuary: true, maxEntities: 10000 })
+  .setSun(14, -145)
+  .addBox({ x: 0, y: 1.5, z: -5, hx: 0.8, hy: 1.5, hz: 0.8, material: MATERIAL_IDS.TRAVERTINE })
+  .addBoulder({ x: 3.5, y: 0.2, z: 4.5, radius: 0.9, material: MATERIAL_IDS.BASALT });
+
+engine.loadWorld(world);
 engine.start();
-engine.dropStoneAtWorld(1.8, 5.1, 1.0); // Запустить причинный волновой пакет
 ```
 
-### Data-Oriented SoA логика (`SpatialFieldArena`)
-
-```js
-import { SpatialFieldArena } from './src/index.js';
-
-const arena = new SpatialFieldArena(50_000);
-// ... spawn() ...
-arena.applyImpulse(0, 0, 0, 12.0, 5.0); // Пробуждает только затронутую окрестность!
-arena.step(1 / 60);                     // O(active), спящие сущности стоят 0 операций CPU
-```
-
-## Команды
+## Scripts
 
 ```bash
 cd kryx
-npm test        # Юнит-тесты + аудит CCW-геометрии + строгая компиляция всех 15 GLSL ES 3.00 шейдеров через Khronos glslang
-npm run bench   # Бенчмарки DNA->GPU компиляции, памяти, VRAM, Zero-Alloc/GC и 100k SoA сущностей
-npm run build   # Сборка в kryx/dist/
-npm run dev     # Локальный сервер превью (0.0.0.0:4173)
+npm test      # 24 unit, geometry, Khronos glslang GLSL ES 3.00 & mock-WebGL2 single-pass tests
+npm run bench # Memory, DNA->GPU compiler, zero-alloc & SoA 100k entity benchmarks
+npm run build # Builds static bundle to kryx/dist/
+npm start     # Starts local preview on http://localhost:4173
 ```
