@@ -351,6 +351,8 @@ export class KryxEngine {
       gpu: this.renderer.gpuRendererName,
       resolution: `${this.renderer.renderW}×${this.renderer.renderH}`,
       sceneDnaBytes: this.scene.byteLength,
+      fieldTriangles: this.renderer.fieldStats?.totalTriangles ?? 0,
+      fieldCompileMs: this.renderer.fieldStats?.compileMs ?? 0,
       vramMB: +(this.renderer.vramBytes / (1024 * 1024)).toFixed(2),
       jsHeapMB: this.profiler.jsHeapMB >= 0 ? +this.profiler.jsHeapMB.toFixed(1) : null,
       flightFps: +p1Fps.toFixed(1),

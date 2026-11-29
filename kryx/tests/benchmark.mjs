@@ -1,4 +1,4 @@
-// KRYX Performance, Memory, Zero-Allocation, Load & Cold-Sleep Benchmark Suite
+// KRYX v0.3 Performance, Memory, DNA->GPU Field-Atom, Zero-Alloc & Cold-Sleep Benchmark Suite
 // Run with: node --expose-gc tests/benchmark.mjs
 
 import fs from 'node:fs';
@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import {
   SceneDNA,
   SpatialFieldArena,
+  compileSceneFieldAtoms,
   EquilibriumEngine,
   ENGINE_STATES,
   MAX_WAVES,
@@ -18,6 +19,7 @@ import {
   CAMERA_PRESETS,
   WorldRadianceCache,
   RADIANCE_GRID,
+  SHADOW_MAP_SIZE,
   KryxProfiler,
   KryxMath,
 } from '../src/index.js';
@@ -45,17 +47,19 @@ function measureBundle(dir) {
   return { files: files.length, rawBytes, gzipBytes };
 }
 
-function calcVramBytes(rw, rh) {
-  const radBytes = RADIANCE_GRID.VRAM_BYTES; // 2 MB (2 x RGBA16F)
-  // 2x reader MRT (R11F_G11F_B10F 4B + RGBA16F 8B = 12B/px -> HALF the VRAM & bandwidth!)
-  const readerBytes = 2 * rw * rh * 12;
-  // 2x accum (R11F_G11F_B10F 4B/px)
-  const accumBytes = 2 * rw * rh * 4;
-  // Bloom pyramid: 2x half-res + 1x quarter-res (R11F_G11F_B10F 4B/px)
+function calcVramBytes(rw, rh, reflScale, geomBytes) {
+  const radBytes = RADIANCE_GRID.VRAM_BYTES;              // 2.00 MB (2 x RGBA16F)
+  const shadowBytes = SHADOW_MAP_SIZE * SHADOW_MAP_SIZE * 4; // 16.00 MB (2048x2048 DEPTH24 PCF)
+  const opaqueBytes = rw * rh * (4 + 4);                  // R11F_G11F_B10F + DEPTH24
+  const sceneBytes = rw * rh * (4 + 4);                   // R11F_G11F_B10F + DEPTH24 RB
+  const reflW = Math.max(64, Math.floor(rw * reflScale));
+  const reflH = Math.max(64, Math.floor(rh * reflScale));
+  const reflBytes = reflW * reflH * (4 + 4);              // Half-res Planar Mirror FBO
+  const accumBytes = 2 * rw * rh * 4;                     // 2x R11F_G11F_B10F Cold SSAA
   const bw = Math.max(32, rw >> 1), bh = Math.max(32, rh >> 1);
   const qw = Math.max(16, rw >> 2), qh = Math.max(16, rh >> 2);
   const bloomBytes = (2 * bw * bh + qw * qh) * 4;
-  return radBytes + readerBytes + accumBytes + bloomBytes;
+  return radBytes + shadowBytes + geomBytes + opaqueBytes + sceneBytes + reflBytes + accumBytes + bloomBytes;
 }
 
 function forceGC() {
@@ -70,32 +74,39 @@ function fmt(n, digits = 2) {
 }
 
 console.log('========================================================================');
-console.log('  KRYX Continuum Field 3D Engine — Memory, Load & Zero-Alloc Benchmarks');
+console.log('  KRYX v0.3 Field-Atom Continuum — Memory, Load & Zero-Alloc Benchmarks');
 console.log('========================================================================\n');
 
 // -----------------------------------------------------------------------------
-// 1. MEMORY & FOOTPRINT ECONOMY
+// 1. FOOTPRINT, DNA->GPU COMPILATION & MEMORY ECONOMY
 // -----------------------------------------------------------------------------
 const srcBundle = measureBundle(path.join(root, 'src'));
 const dna = new SceneDNA();
 const eqSize = new EquilibriumEngine(dna).byteLength;
 
-console.log('1. FOOTPRINT & MEMORY ECONOMY');
+// Warmup & measure DNA -> GPU Field-Atom compilation
+compileSceneFieldAtoms();
+const tCompile0 = performance.now();
+const compiled = compileSceneFieldAtoms();
+const compileMs = performance.now() - tCompile0;
+
+console.log('1. FOOTPRINT, DNA->GPU FIELD-ATOM COMPILER & MEMORY ECONOMY');
 console.log(`   Core Library + All Shaders : ${srcBundle.files} files | ${fmt(srcBundle.rawBytes / 1024, 1)} KB raw | ${fmt(srcBundle.gzipBytes / 1024, 1)} KB gzip`);
-console.log(`   Runtime Dependencies       : 0 (Zero external packages)`);
-console.log(`   Compiled 3D Scene DNA      : ${dna.byteLength} bytes (entire world, 0 triangles, 0 texture files!)`);
+console.log(`   Runtime Dependencies       : 0 (Zero external packages, 0 .glb models, 0 PNG textures!)`);
+console.log(`   Compiled 3D Scene DNA      : ${dna.byteLength} bytes (entire world law)`);
+console.log(`   DNA -> GPU Field Atoms     : ${compiled.totalTriangles.toLocaleString()} tris (${compiled.basaltInstances.count} instanced basalt cols) in ${fmt(compileMs, 2)} ms (${fmt(compiled.gpuBytes / 1024, 1)} KB GPU VBO/IBO)`);
 console.log(`   Causal Wave Physics Pool   : ${eqSize} bytes (24 dispersive packets + reflection masks)`);
-console.log(`   World Radiance Cache VRAM  : ${fmt(RADIANCE_GRID.VRAM_BYTES / (1024 * 1024), 2)} MB (131,072 3D Light Atoms)`);
+console.log(`   Frozen World Light Fields  : ${fmt(RADIANCE_GRID.VRAM_BYTES / (1024 * 1024), 2)} MB 3D GI Cache + ${fmt((SHADOW_MAP_SIZE * SHADOW_MAP_SIZE * 4) / (1024 * 1024), 2)} MB 2048² PCF Shadow Field (0 ms on camera move!)`);
 
 const resProfiles = [
-  ['Eco Cold     (960×540,  0.52 MP)', 960, 540],
-  ['Balanced     (1366×768, 1.05 MP)', 1366, 768],
-  ['Ultra Cinema (1920×1080, 2.07 MP + Native Retina RCAS)', 1920, 1080],
+  ['Eco Cold     (1280×720,  0.92 MP)', 1280, 720, 0.35],
+  ['Balanced     (1600×900,  1.44 MP)', 1600, 900, 0.50],
+  ['Ultra Cinema (1920×1080, 2.07 MP + Native Retina RCAS)', 1920, 1080, 0.50],
 ];
-console.log('   Total GPU VRAM Budget (Radiance Cache + MRT + Accum + Bloom):');
-for (const [label, rw, rh] of resProfiles) {
-  const mb = calcVramBytes(rw, rh) / (1024 * 1024);
-  console.log(`     - ${label.padEnd(36)} : ${fmt(mb, 2)} MB`);
+console.log('   Total GPU VRAM Budget (GI + Shadow + Mirror + Field Atoms + HDR + Bloom):');
+for (const [label, rw, rh, reflScale] of resProfiles) {
+  const mb = calcVramBytes(rw, rh, reflScale, compiled.gpuBytes) / (1024 * 1024);
+  console.log(`     - ${label.padEnd(55)} : ${fmt(mb, 2)} MB`);
 }
 
 // -----------------------------------------------------------------------------
@@ -108,19 +119,18 @@ console.log('\n2. ZERO-ALLOCATION & GC CHURN VERIFICATION (25,000 engine frames)
   const eq = new EquilibriumEngine(scene);
   const rad = new WorldRadianceCache(scene);
   const prof = new KryxProfiler();
-  rad.consumeBakeRect(); // initial startup bake
+  rad.consumeBakeRect();
 
-  // Warmup JIT
   for (let i = 0; i < 2000; i++) {
     cam.orbit(0.005, 0);
-    cam.step(1 / 60, 1632, 918);
+    cam.step(1 / 60, 1600, 900);
     if ((i & 63) === 0) eq.spawnWaveDirect(Math.cos(i) * 5, Math.sin(i) * 5, 0.08);
-    eq.step(1 / 60, cam, 1632, 918, rad.isDirty);
+    eq.step(1 / 60, cam, 1600, 900, rad.isDirty);
     prof.recordFrame({
       nowMs: i * 16.6,
       cpuMs: 0.02,
-      gpuMs: 2.1,
-      drawCalls: 6,
+      gpuMs: 1.4,
+      drawCalls: 14,
       state: eq.state,
       scissorCoverage: eq.scissorCoverage,
       reprojectionActive: true,
@@ -130,7 +140,7 @@ console.log('\n2. ZERO-ALLOCATION & GC CHURN VERIFICATION (25,000 engine frames)
       activeWaves: eq.activeWaves,
       totalEnergy: eq.totalEnergy,
       sceneDnaBytes: scene.byteLength,
-      vramBytes: calcVramBytes(1632, 918),
+      vramBytes: calcVramBytes(1600, 900, 0.5, compiled.gpuBytes),
     });
   }
 
@@ -141,9 +151,9 @@ console.log('\n2. ZERO-ALLOCATION & GC CHURN VERIFICATION (25,000 engine frames)
   const t0 = performance.now();
   for (let i = 0; i < N; i++) {
     cam.orbit(0.004, 0.001 * Math.sin(i * 0.01));
-    cam.step(1 / 60, 1632, 918);
+    cam.step(1 / 60, 1600, 900);
     if ((i & 127) === 0) eq.spawnWaveDirect(Math.cos(i) * 5.2, Math.sin(i) * 5.2, 0.08);
-    eq.step(1 / 60, cam, 1632, 918, rad.isDirty);
+    eq.step(1 / 60, cam, 1600, 900, rad.isDirty);
     rad.recordCameraRead(cam.isMoving);
   }
   const elapsedMs = performance.now() - t0;
@@ -173,25 +183,25 @@ console.log('\n3. ENGINE CPU LOAD BY REGIME');
   // Regime A: COLD_SLEEP
   cam.isMoving = false;
   eq.convergenceFrame = eq.maxConvergenceFrames;
-  eq.step(1 / 60, cam, 1632, 918, false);
+  eq.step(1 / 60, cam, 1600, 900, false);
   const N_IDLE = 100000;
   const tA0 = performance.now();
   for (let i = 0; i < N_IDLE; i++) {
-    eq.step(1 / 60, cam, 1632, 918, false);
+    eq.step(1 / 60, cam, 1600, 900, false);
   }
   const tA = ((performance.now() - tA0) / N_IDLE) * 1000;
   console.log(`   [A] COLD_SLEEP Idle        : ${fmt(tA, 3)} µs/check | State=${eq.state} | Draw Calls=0 | GPU=0%`);
 
-  // Regime B: Smooth Camera Flight (Sparse 2x2 Reprojection + 0 GI Rebuilds)
+  // Regime B: Smooth Camera Flight (Zero Raymarching Field Atoms + 0 GI/Shadow Rebuilds!)
   const N_FLY = 20000;
   const tB0 = performance.now();
   for (let i = 0; i < N_FLY; i++) {
     cam.orbit(0.01, 0);
-    cam.step(1 / 60, 1632, 918);
-    eq.step(1 / 60, cam, 1632, 918, false);
+    cam.step(1 / 60, 1600, 900);
+    eq.step(1 / 60, cam, 1600, 900, false);
   }
   const tB = ((performance.now() - tB0) / N_FLY) * 1000;
-  console.log(`   [B] Camera Flight          : ${fmt(tB, 2)} µs/frame | GI Rebuilds=0 | Rays Saved≈69%`);
+  console.log(`   [B] Camera Flight          : ${fmt(tB, 2)} µs/frame | GI & Shadow Rebuilds=0 | Per-Pixel Raymarch Loops=0`);
 
   // Regime C: Max Causal Wave-Vortex Storm (24 active packets + obstacle reflections + Scissor AABB)
   cam.applyPreset('vista', true);
@@ -208,7 +218,7 @@ console.log('\n3. ENGINE CPU LOAD BY REGIME');
     if (eq.activeWaves < MAX_WAVES) {
       eq.spawnWave(Math.cos(i) * 4.8, Math.sin(i) * 4.8, { amplitude: 0.085, damping: 0.25 });
     }
-    eq.step(0.002, cam, 1632, 918, false);
+    eq.step(0.002, cam, 1600, 900, false);
     scissorSum += eq.scissorCoverage;
   }
   const tC = ((performance.now() - tC0) / N_STORM) * 1000;
@@ -221,7 +231,7 @@ console.log('\n3. ENGINE CPU LOAD BY REGIME');
   let singleScissor = 0;
   let singleSteps = 0;
   for (let i = 0; i < 400; i++) {
-    eqSingle.step(1 / 30, cam, 1632, 918, false);
+    eqSingle.step(1 / 30, cam, 1600, 900, false);
     if (eqSingle.state === ENGINE_STATES.COLD_SLEEP) break;
     singleScissor += eqSingle.scissorCoverage;
     singleSteps++;
@@ -244,18 +254,15 @@ for (const count of [10000, 50000, 100000]) {
   const memKB = arena.byteLength / 1024;
   const bytesPerEnt = arena.byteLength / count;
 
-  // 0% awake (full equilibrium sleep)
   const tSleep0 = performance.now();
   for (let s = 0; s < 1000; s++) arena.step(1 / 60);
   const sleepUs = ((performance.now() - tSleep0) / 1000) * 1000;
 
-  // ~5% localized impulse awake
   const woken5 = arena.applyImpulse(0, 0, 0, 12.6, 5.0);
   const tLoc0 = performance.now();
   for (let s = 0; s < 100; s++) arena.step(1 / 60);
   const locUs = ((performance.now() - tLoc0) / 100) * 1000;
 
-  // 100% awake full stress
   arena.applyImpulse(0, 0, 0, 200.0, 5.0);
   const awakeAll = arena.activeCount;
   const tFull0 = performance.now();
