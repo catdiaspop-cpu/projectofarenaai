@@ -153,8 +153,11 @@ test('Field-Atom v0.4 Compiler: sculpted basalt, arch, fjords, boulders, flora &
   assertManifoldValid('rings', compiled.rings);
   assertManifoldValid('fjord', compiled.fjord);
   assertManifoldValid('boulderTemplate', compiled.boulderTemplate);
-  assertManifoldValid('floraTemplate', compiled.floraTemplate, false); // double-sided grass blades
+  assertManifoldValid('floraTemplate', compiled.floraTemplate, false); // double-sided fern fronds
+  assertManifoldValid('pineTrunkTemplate', compiled.pineTrunkTemplate);
+  assertManifoldValid('pineCanopyTemplate', compiled.pineCanopyTemplate);
   assertManifoldValid('water', compiled.water);
+  assert.ok(compiled.pineInstances.count >= 8, `Expected >=8 coastal Nordic pines, got ${compiled.pineInstances.count}`);
 });
 
 test('Public Library API: MeshBuilder & KryxWorld compile custom 3D worlds cleanly', () => {
@@ -586,7 +589,7 @@ test('KryxRenderer v0.5 Zero-Flush Single-Pass Lifecycle: 1536² Shadow, Player 
   const flightDraws = renderer.render({ sceneDNA: dna, camera: cam, equilibrium: eq, radianceCache: rad, player });
   assert.equal(blitCalls, 0, 'Zero-Flush Single-Pass must NEVER call blitFramebuffer!');
   assert.deepEqual(fboBinds, [null], 'Active camera flight must bind ONLY the default screen framebuffer (1 pass!)');
-  assert.ok(flightDraws <= 12, `Expected <=12 draws in single pass (incl. player+relics), got ${flightDraws}`);
+  assert.ok(flightDraws <= 14, `Expected <=14 draws in single pass (incl. player+relics+pines), got ${flightDraws}`);
   assert.equal(renderer._shadowBakeCount, 1, 'Shadow field must stay frozen on camera move');
   assert.equal(renderer._envBakeCount, 1, 'Reflection cubemap must stay frozen on camera move');
   assert.equal(rad.isDirty, false, 'Radiance cache must stay frozen on camera move');

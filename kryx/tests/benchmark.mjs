@@ -68,7 +68,7 @@ function fmt(n, digits = 2) {
 }
 
 console.log('========================================================================');
-console.log('  KRYX v0.5 Photoreal Single-Pass & Game SDK — Memory & Zero-Alloc Bench');
+console.log('  KRYX v0.6 Master-Sculpted Single-Pass & Game SDK — Memory & Zero-Alloc');
 console.log('========================================================================\n');
 
 // -----------------------------------------------------------------------------
@@ -90,7 +90,7 @@ console.log('1. FOOTPRINT, DNA->GPU FIELD-ATOM COMPILER & ZERO-FLUSH VRAM');
 console.log(`   Core Library + SDK+Shaders : ${srcBundle.files} files | ${fmt(srcBundle.rawBytes / 1024, 1)} KB raw | ${fmt(srcBundle.gzipBytes / 1024, 1)} KB gzip`);
 console.log(`   Runtime Dependencies       : 0 (Zero external packages, 0 .glb models, 0 PNG textures!)`);
 console.log(`   Compiled 3D Scene DNA      : ${dna.byteLength} bytes (entire world law)`);
-console.log(`   DNA -> GPU Field Atoms     : ${compiled.totalTriangles.toLocaleString()} tris (${compiled.basaltInstances.count} basalt cols, ${compiled.boulderInstances.count} boulders, ${compiled.floraInstances.count} flora, ${compiled.motes.count} motes) in ${fmt(compileMs, 2)} ms (${fmt(compiled.gpuBytes / 1024, 1)} KB VBO/IBO)`);
+console.log(`   DNA -> GPU Field Atoms     : ${compiled.totalTriangles.toLocaleString()} tris (${compiled.basaltInstances.count} basalt cols, ${compiled.boulderInstances.count} boulders, ${compiled.floraInstances.count} flora, ${compiled.pineInstances.count} pines, ${compiled.motes.count} motes) in ${fmt(compileMs, 2)} ms (${fmt(compiled.gpuBytes / 1024, 1)} KB VBO/IBO)`);
 console.log(`   Causal Wave Physics Pool   : ${eqSize} bytes (24 dispersive packets + reflection masks)`);
 console.log(`   Per-Frame Render Passes    : 1 SINGLE direct-to-screen Hardware-MSAA pass (0 intermediate FBO flushes!)`);
 console.log(`   Total Invariant GPU VRAM   : ${fmt(totalVramMB, 2)} MB (Resolution-independent! GI + 6×512² Geology + ${SHADOW_MAP_SIZE}² Shadow + 512²×6 Cubemap)`);

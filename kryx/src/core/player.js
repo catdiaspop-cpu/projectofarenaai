@@ -20,49 +20,228 @@ import { clamp } from './math.js';
  */
 export function buildPlayerGeometry() {
   const b = new MeshBuilder();
+  const BAS = MATERIAL_IDS.BASALT;
+  const TRV = MATERIAL_IDS.TRAVERTINE;
+  const BRZ = MATERIAL_IDS.BRONZE_GOLD;
+  const OBS = MATERIAL_IDS.OBSIDIAN_CORE;
 
-  // ---- Torso, Armored Tunic & Flared Nordic Cloak (partId = 10) ----
-  b.addCylinder(0.0, 0.86, 0.0, 0.30, 0.21, 0.56, 12, MATERIAL_IDS.BASALT, { partId: 10.0, baseAO: 0.45, topAO: 0.88 });
-  b.addBeveledBox(0.0, 1.18, 0.0, 0.21, 0.23, 0.14, 0.04, MATERIAL_IDS.BASALT, { partId: 10.0, baseAO: 0.65, topAO: 0.96 });
-  // Burnished bronze belt & central clasp
-  b.addCylinder(0.0, 0.94, 0.0, 0.225, 0.225, 0.07, 12, MATERIAL_IDS.BRONZE_GOLD, { partId: 10.0, baseAO: 0.75, topAO: 1.0 });
-  b.addBeveledBox(0.0, 0.94, 0.20, 0.06, 0.05, 0.04, 0.012, MATERIAL_IDS.BRONZE_GOLD, { partId: 10.0, baseAO: 0.8, topAO: 1.0 });
-  // Sculpted shoulder mantle / pauldrons
-  b.addBeveledBox(-0.23, 1.36, 0.0, 0.11, 0.075, 0.13, 0.025, MATERIAL_IDS.BRONZE_GOLD, { partId: 10.0, baseAO: 0.75, topAO: 1.0 });
-  b.addBeveledBox( 0.23, 1.36, 0.0, 0.11, 0.075, 0.13, 0.025, MATERIAL_IDS.BRONZE_GOLD, { partId: 10.0, baseAO: 0.75, topAO: 1.0 });
-  // Flowing traveler cloak back cape
-  b.addBeveledBox(0.0, 0.96, -0.17, 0.23, 0.42, 0.045, 0.02, MATERIAL_IDS.TRAVERTINE, { partId: 10.0, baseAO: 0.45, topAO: 0.94 });
+  // =========================================================================
+  // 1. TORSO, SCULPTED TUNIC & FLOWING PLEATED NOMAD CLOAK (partId = 10)
+  // =========================================================================
+  // Contoured anatomical armored cuirass + flared lower surcoat (Lathe — zero boxy cubes!)
+  b.addLathe([
+    [0.29, 0.56,  0.96, -0.25, 0.44, 0.2],
+    [0.24, 0.78,  0.98, -0.15, 0.56, 0.2],
+    [0.18, 0.96,  1.00,  0.00, 0.72, 0.3], // cinched waist
+    [0.22, 1.16,  0.98,  0.12, 0.84, 0.3], // broad ribcage
+    [0.24, 1.32,  0.92,  0.32, 0.94, 0.4], // shoulder line
+    [0.14, 1.42,  0.65,  0.76, 0.96, 0.5], // collar neck
+  ], 18, BAS, { partId: 10.0, uvScale: 0.75 });
 
-  // ---- Hooded Head & Illuminated Visor (partId = 11) ----
-  b.addSphere(0.0, 1.56, 0.0, 0.155, 0.175, 0.165, 8, 14, MATERIAL_IDS.TRAVERTINE, { partId: 11.0, baseAO: 0.62, topAO: 1.0 });
-  // Pointed Nordic hood crown & collar cowl
-  b.addCone(0.0, 1.66, -0.05, 0.16, 0.24, 10, MATERIAL_IDS.BASALT, { partId: 11.0, baseAO: 0.70, topAO: 1.0 });
-  // Obsidian visor mask facing +Z
-  b.addBeveledBox(0.0, 1.55, 0.125, 0.095, 0.065, 0.045, 0.015, MATERIAL_IDS.OBSIDIAN_CORE, { partId: 11.0, baseAO: 0.9, topAO: 1.0 });
+  // Ornate sculpted bronze waist girdle + central sun-clasp medallion
+  b.addLathe([
+    [0.195, 0.91, 1.0, -0.2, 0.78, 0.7],
+    [0.212, 0.95, 1.0,  0.0, 0.92, 0.9],
+    [0.195, 0.99, 1.0,  0.2, 0.86, 0.7],
+  ], 18, BRZ, { partId: 10.0 });
+  b.addSphere(0.0, 0.95, 0.20, 0.055, 0.055, 0.028, 7, 12, BRZ, { partId: 10.0, baseAO: 0.85, topAO: 1.0 });
 
-  // ---- Left Leg & Boot (partId = 12, hip pivot at y = 0.72) ----
-  b.addCylinder(-0.11, 0.40, 0.0, 0.072, 0.092, 0.66, 10, MATERIAL_IDS.BASALT, { partId: 12.0, baseAO: 0.48, topAO: 0.85 });
-  b.addBeveledBox(-0.11, 0.07, 0.04, 0.078, 0.07, 0.13, 0.02, MATERIAL_IDS.BASALT, { partId: 12.0, baseAO: 0.40, topAO: 0.82 });
+  // Flowing 9-pleat Nomad Traveler Cape (starts cleanly beneath the shoulder mantle, billowing behind!)
+  b.addSculptedCloak(
+    0.0, 1.34, -0.03,
+    0.20, 0.44, 1.00,
+    24, 9, 9, 0.26, OBS,
+    {
+      partId: 10.0,
+      angleStart: Math.PI * 0.68,
+      angleSpan: Math.PI * 1.64,
+      pleatDepth: 0.030,
+      thickness: 0.020,
+      squashZ: 0.84,
+      baseAO: 0.46,
+      topAO: 0.90,
+    }
+  );
 
-  // ---- Right Leg & Boot (partId = 13, hip pivot at y = 0.72) ----
-  b.addCylinder(0.11, 0.40, 0.0, 0.072, 0.092, 0.66, 10, MATERIAL_IDS.BASALT, { partId: 13.0, baseAO: 0.48, topAO: 0.85 });
-  b.addBeveledBox(0.11, 0.07, 0.04, 0.078, 0.07, 0.13, 0.02, MATERIAL_IDS.BASALT, { partId: 13.0, baseAO: 0.40, topAO: 0.82 });
+  // Draped linen/travertine layered Shoulder Mantle / Poncho Collar (clears cuirass & cape cleanly!)
+  b.addSculptedCloak(
+    0.0, 1.43, -0.01,
+    0.245, 0.39, 0.36,
+    26, 6, 8, 0.14, TRV,
+    {
+      partId: 10.0,
+      pleatDepth: 0.018,
+      thickness: 0.020,
+      squashZ: 0.95,
+      baseAO: 0.68,
+      topAO: 0.98,
+    }
+  );
 
-  // ---- Left Arm & Gauntlet (partId = 14, shoulder pivot at y = 1.34) ----
-  b.addCylinder(-0.28, 1.06, 0.0, 0.056, 0.074, 0.54, 10, MATERIAL_IDS.BASALT, { partId: 14.0, baseAO: 0.62, topAO: 0.95 });
-  b.addSphere(-0.28, 0.78, 0.02, 0.058, 0.06, 0.06, 6, 10, MATERIAL_IDS.BRONZE_GOLD, { partId: 14.0, baseAO: 0.75, topAO: 1.0 });
+  // Burnished bronze gorget collar & sleek tapered curved pauldrons (left & right)
+  b.addLathe([
+    [0.195, 1.40, 0.8, 0.5, 0.85, 0.9],
+    [0.245, 1.43, 0.6, 0.8, 0.98, 1.0],
+    [0.165, 1.47, 0.3, 0.95, 0.95, 0.9],
+  ], 18, BRZ, { partId: 10.0 });
 
-  // ---- Right Arm & Runic Bronze Lantern Staff (partId = 15, shoulder pivot at y = 1.34) ----
-  b.addCylinder(0.28, 1.06, 0.04, 0.056, 0.074, 0.54, 10, MATERIAL_IDS.BASALT, { partId: 15.0, baseAO: 0.62, topAO: 0.95 });
-  b.addSphere(0.28, 0.78, 0.06, 0.058, 0.06, 0.06, 6, 10, MATERIAL_IDS.BRONZE_GOLD, { partId: 15.0, baseAO: 0.75, topAO: 1.0 });
-  // Tall Nordic runic staff held in right hand (+Z forward lean)
-  b.addCylinder(0.32, 0.96, 0.18, 0.026, 0.032, 1.72, 8, MATERIAL_IDS.BRONZE_GOLD, { partId: 15.0, baseAO: 0.65, topAO: 1.0 });
-  // Lantern cage crown
-  b.addBeveledBox(0.32, 1.84, 0.18, 0.085, 0.03, 0.085, 0.01, MATERIAL_IDS.BRONZE_GOLD, { partId: 15.0, baseAO: 0.8, topAO: 1.0 });
-  b.addCone(0.32, 2.06, 0.18, 0.09, 0.12, 8, MATERIAL_IDS.BRONZE_GOLD, { partId: 15.0, baseAO: 0.85, topAO: 1.0 });
+  for (const sgn of [-1, 1]) {
+    // 2 overlapping sleek tapered bronze armor pauldron plates per shoulder!
+    b.addSweptTube(
+      [
+        [sgn * 0.19, 1.43,  0.09],
+        [sgn * 0.27, 1.41,  0.04],
+        [sgn * 0.31, 1.35, -0.02],
+        [sgn * 0.25, 1.39, -0.09],
+      ],
+      [0.014, 0.062, 0.056, 0.014],
+      10, BRZ, { partId: 10.0, baseAO: 0.78, topAO: 1.0 }
+    );
+    b.addSweptTube(
+      [
+        [sgn * 0.23, 1.34,  0.08],
+        [sgn * 0.31, 1.31,  0.02],
+        [sgn * 0.33, 1.25, -0.03],
+        [sgn * 0.26, 1.30, -0.08],
+      ],
+      [0.012, 0.048, 0.044, 0.012],
+      10, BRZ, { partId: 10.0, baseAO: 0.70, topAO: 0.96 }
+    );
+  }
 
-  // ---- Glowing Runic Lantern Core Crystal (partId = 16 -> intense warm gold glow!) ----
-  b.addSphere(0.32, 1.93, 0.18, 0.068, 0.092, 0.068, 6, 10, MATERIAL_IDS.BRONZE_GOLD, { partId: 16.0, baseAO: 1.0, topAO: 1.0 });
+  // =========================================================================
+  // 2. SCULPTED NORDIC COWL HOOD & LUMINOUS VISOR MASK (partId = 11)
+  // =========================================================================
+  // Inner shadowed obsidian helmet skull
+  b.addSphere(0.0, 1.57, 0.01, 0.125, 0.145, 0.135, 9, 16, OBS, { partId: 11.0, baseAO: 0.72, topAO: 1.0 });
+  // Sculpted flowing hood shell sweeping smoothly backward into a draped traveler peak!
+  b.addSweptTube(
+    [
+      [0.0, 1.54,  0.08],
+      [0.0, 1.62,  0.01],
+      [0.0, 1.67, -0.08],
+      [0.0, 1.63, -0.18],
+      [0.0, 1.54, -0.25],
+      [0.0, 1.44, -0.29],
+    ],
+    [0.148, 0.168, 0.142, 0.095, 0.052, 0.016],
+    14, TRV, { partId: 11.0, baseAO: 0.64, topAO: 1.0, fluteCount: 5, fluteAmp: 0.05 }
+  );
+  // Bronze brow trim crest along hood edge
+  b.addSweptTube(
+    [
+      [-0.12, 1.51, 0.11],
+      [-0.08, 1.63, 0.13],
+      [ 0.00, 1.69, 0.14],
+      [ 0.08, 1.63, 0.13],
+      [ 0.12, 1.51, 0.11],
+    ],
+    [0.016, 0.022, 0.026, 0.022, 0.016],
+    8, BRZ, { partId: 11.0, baseAO: 0.85, topAO: 1.0 }
+  );
+  // Subtle recessed glowing rune eyes / visor band (partId = 16 emissive!)
+  b.addSweptTube(
+    [[-0.062, 1.565, 0.125], [0.0, 1.572, 0.142], [0.062, 1.565, 0.125]],
+    [0.011, 0.014, 0.011],
+    8, BRZ, { partId: 16.0, baseAO: 1.0, topAO: 1.0 }
+  );
+
+  // =========================================================================
+  // 3. ANATOMICAL LEGS, KNEE GUARDS & SCULPTED TRAVELER BOOTS (partId = 12, 13)
+  // =========================================================================
+  for (const [sgn, pId] of [[-1, 12.0], [1, 13.0]]) {
+    const lx = sgn * 0.11;
+    // Tapered thigh & calf greave
+    b.addCylinder(lx, 0.56, 0.0, 0.072, 0.092, 0.34, 12, BAS, { partId: pId, baseAO: 0.54, topAO: 0.84 });
+    b.addCylinder(lx, 0.26, -0.01, 0.060, 0.072, 0.32, 12, OBS, { partId: pId, baseAO: 0.46, topAO: 0.78 });
+    // Sculpted bronze knee-cap guard & turned boot cuff
+    b.addSphere(lx, 0.40, 0.062, 0.052, 0.056, 0.036, 7, 10, BRZ, { partId: pId, baseAO: 0.72, topAO: 1.0 });
+    b.addLathe([
+      [0.068, 0.28, 1.0, -0.2, 0.65, 0.5],
+      [0.082, 0.33, 1.0,  0.1, 0.82, 0.8],
+      [0.070, 0.36, 0.8,  0.5, 0.85, 0.7],
+    ], 12, BRZ, { cx: lx, cy: 0.0, cz: -0.01, partId: pId });
+    // Contoured leather traveler boot (ankle + sculpted rounded toe vamp + sole!)
+    b.addSweptTube(
+      [
+        [lx, 0.12, -0.03],
+        [lx, 0.065, 0.02],
+        [lx, 0.055, 0.095],
+        [lx, 0.048, 0.155],
+      ],
+      [0.068, 0.066, 0.056, 0.034],
+      10, BAS, { partId: pId, baseAO: 0.38, topAO: 0.78 }
+    );
+  }
+
+  // =========================================================================
+  // 4. ARTICULATED ARMS, GAUNTLET BRACERS & TWISTED RUNIC CROOK STAFF (14, 15, 16)
+  // =========================================================================
+  // Left Arm (partId = 14)
+  b.addSweptTube(
+    [[-0.25, 1.32, 0.00], [-0.29, 1.08, -0.01], [-0.29, 0.84, 0.05]],
+    [0.072, 0.062, 0.048],
+    10, BAS, { partId: 14.0, baseAO: 0.64, topAO: 0.94 }
+  );
+  // Sculpted bronze forearm bracer + gloved hand
+  b.addCylinder(-0.29, 0.94, 0.028, 0.056, 0.064, 0.18, 10, BRZ, { partId: 14.0, baseAO: 0.75, topAO: 0.98 });
+  b.addSphere(-0.29, 0.79, 0.065, 0.046, 0.055, 0.048, 7, 10, OBS, { partId: 14.0, baseAO: 0.72, topAO: 0.95 });
+
+  // Right Arm gripping the Runic Crook Staff (partId = 15)
+  b.addSweptTube(
+    [[0.25, 1.32, 0.00], [0.30, 1.10, 0.06], [0.32, 0.88, 0.17]],
+    [0.072, 0.062, 0.048],
+    10, BAS, { partId: 15.0, baseAO: 0.64, topAO: 0.94 }
+  );
+  b.addCylinder(0.312, 0.97, 0.125, 0.056, 0.064, 0.18, 10, BRZ, { partId: 15.0, baseAO: 0.75, topAO: 0.98 });
+  b.addSphere(0.32, 0.85, 0.18, 0.048, 0.055, 0.050, 7, 10, OBS, { partId: 15.0, baseAO: 0.72, topAO: 0.95 });
+
+  // Ornate Gnarled Twisted Staff Shaft (curved spiral bronze/obsidian rod!)
+  b.addSweptTube(
+    [
+      [0.32, 0.06, 0.16],
+      [0.31, 0.48, 0.17],
+      [0.32, 0.92, 0.18],
+      [0.33, 1.36, 0.19],
+      [0.32, 1.72, 0.18],
+    ],
+    [0.018, 0.024, 0.028, 0.027, 0.032],
+    10, OBS, { partId: 15.0, fluteCount: 3, fluteAmp: 0.14, twistRate: 1.8, baseAO: 0.60, topAO: 0.98 }
+  );
+
+  // Ornate Crescent-Moon Bronze Finial Cradle wrapping around the floating Lantern Crystal!
+  const cx = 0.32, cy = 1.93, cz = 0.18;
+  const cradlePts = [];
+  const cradleR = [];
+  for (let i = 0; i <= 14; i++) {
+    const f = i / 14;
+    const a = -Math.PI * 0.65 + f * Math.PI * 1.48; // dramatic open Nordic crescent!
+    cradlePts.push([cx + Math.sin(a) * 0.145, cy - Math.cos(a) * 0.165, cz + Math.sin(a * 2.0) * 0.015]);
+    cradleR.push(0.024 - Math.abs(f - 0.5) * 0.022);
+  }
+  b.addSweptTube(cradlePts, cradleR, 8, BRZ, { partId: 15.0, baseAO: 0.82, topAO: 1.0 });
+
+  // Counter-crescent delicate filigree prong
+  b.addSweptTube(
+    [
+      [cx, 1.73, cz],
+      [cx - 0.105, 1.82, cz + 0.02],
+      [cx - 0.118, 1.96, cz + 0.01],
+      [cx - 0.065, 2.07, cz],
+    ],
+    [0.024, 0.018, 0.014, 0.007],
+    8, BRZ, { partId: 15.0, baseAO: 0.82, topAO: 1.0 }
+  );
+  // Bronze collar ferrule beneath the cradle
+  b.addLathe([
+    [0.030, 1.66, 1.0, -0.2, 0.78, 0.8],
+    [0.052, 1.72, 1.0,  0.0, 0.94, 1.0],
+    [0.036, 1.77, 0.8,  0.4, 0.96, 0.9],
+  ], 12, BRZ, { cx, cy: 0.0, cz, partId: 15.0 });
+
+  // ---- Floating Faceted Octahedral Runic Lantern Crystal (partId = 16 -> intense luminous core!) ----
+  b.addCone(cx, cy + 0.065, cz, 0.068, 0.13, 6, BRZ, { partId: 16.0, baseAO: 1.0, topAO: 1.0 });
+  b.addCylinder(cx, cy - 0.055, cz, 0.002, 0.068, 0.11, 6, BRZ, { partId: 16.0, baseAO: 1.0, topAO: 1.0 });
 
   return b.finish();
 }

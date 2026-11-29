@@ -1,9 +1,9 @@
 {
   "name": "kryx-engine",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "type": "module",
-  "description": "KRYX v0.5 — Photoreal Zero-Flush Single-Pass 3D Engine & JS/TS/HTML Game SDK",
+  "description": "KRYX v0.6 — Master-Sculpted Zero-Flush Single-Pass 3D Engine & JS/TS/HTML Game SDK",
   "main": "./src/index.js",
   "types": "./types/index.d.ts",
   "exports": {

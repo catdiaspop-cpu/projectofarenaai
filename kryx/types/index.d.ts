@@ -107,6 +107,32 @@ export class MeshBuilder {
     matId: MaterialId | number,
     options?: { dirZ?: number; partId?: number }
   ): this;
+  addSweptTube(
+    points: ReadonlyArray<[number, number, number]>,
+    radii: number | ReadonlyArray<number>,
+    radialSegs?: number,
+    matId?: MaterialId | number,
+    options?: { partId?: number; baseAO?: number; topAO?: number; uvScale?: number; fluteCount?: number; fluteAmp?: number; twistRate?: number; capStart?: boolean; capEnd?: boolean }
+  ): this;
+  addSculptedRock(
+    cx: number, cy: number, cz: number,
+    rx: number, ry: number, rz: number,
+    seed?: number, matId?: MaterialId | number,
+    options?: { partId?: number; subdiv?: number; uvScale?: number }
+  ): this;
+  addSculptedCloak(
+    cx: number, topY: number, cz: number,
+    rTop: number, rBot: number, height: number,
+    segU?: number, segV?: number, pleats?: number, flareBack?: number,
+    matId?: MaterialId | number,
+    options?: { partId?: number; baseAO?: number; topAO?: number; angleStart?: number; angleSpan?: number; thickness?: number; pleatDepth?: number; squashZ?: number }
+  ): this;
+  addFlutedColumn(
+    cx: number, baseY: number, cz: number,
+    radius: number, height: number, flutes?: number,
+    matId?: MaterialId | number,
+    options?: { partId?: number; trimMatId?: MaterialId | number }
+  ): this;
   translate(dx: number, dy: number, dz: number): this;
   finish(): CompiledMesh;
 }
