@@ -88,10 +88,9 @@ console.log(`   Causal Wave Physics Pool   : ${eqSize} bytes (24 dispersive pack
 console.log(`   World Radiance Cache VRAM  : ${fmt(RADIANCE_GRID.VRAM_BYTES / (1024 * 1024), 2)} MB (131,072 3D Light Atoms)`);
 
 const resProfiles = [
-  ['720p  (1280×720, Balanced 0.85×)', Math.floor(1280 * 0.85), Math.floor(720 * 0.85)],
-  ['1080p (1920×1080, Balanced 0.85×)', Math.floor(1920 * 0.85), Math.floor(1080 * 0.85)],
-  ['1440p (2560×1440, Balanced 0.85×)', Math.floor(2560 * 0.85), Math.floor(1440 * 0.85)],
-  ['4K    (3840×2160, Ultra 1.00×)', 3840, 2160],
+  ['Eco Cold     (960×540,  0.52 MP)', 960, 540],
+  ['Balanced     (1366×768, 1.05 MP)', 1366, 768],
+  ['Ultra Cinema (1920×1080, 2.07 MP + Native Retina RCAS)', 1920, 1080],
 ];
 console.log('   Total GPU VRAM Budget (Radiance Cache + MRT + Accum + Bloom):');
 for (const [label, rw, rh] of resProfiles) {

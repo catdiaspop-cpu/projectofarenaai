@@ -1,7 +1,7 @@
 // KRYX WebGL2 Multi-Pass Continuum Renderer
 // Passes:
 //   Pass 1: Persistent 3D World Radiance Cache (512x256 RGBA16F x 2 MRT -> 0 ms on camera move!)
-//   Pass 2: Decoupled Camera-Reader + Sparse 2x2 Reprojection + Active Scissor (RGBA16F + RGBA32F MRT)
+//   Pass 2: Decoupled Camera-Reader + Analytical BVH + Sparse 2x2 Reprojection + Active Scissor (R11F_G11F_B10F + RGBA16F)
 //   Pass 3: Ghost-Free Cold Convergence Accumulator (in-place scissor write with zero feedback loop)
 //   Pass 4: 3-Stage Dual-Filter Kawase Optical Bloom + AgX Cinema Composite + RCAS Sharpening
 
@@ -19,9 +19,9 @@ import { ENGINE_STATES } from '../core/equilibrium.js';
 import { halton, DEG2RAD } from '../core/math.js';
 
 export const QUALITY_PRESETS = Object.freeze([
-  { id: 0, name: 'Eco / Cold', renderScale: 0.68, maxDpr: 1.0, maxConvergence: 12 },
-  { id: 1, name: 'Balanced',   renderScale: 0.85, maxDpr: 1.5, maxConvergence: 16 },
-  { id: 2, name: 'Ultra Cinema', renderScale: 1.0, maxDpr: 2.0, maxConvergence: 24 },
+  { id: 0, name: 'Eco / Cold',   renderScale: 0.65, maxDpr: 1.0, maxPixels: 520_000,   maxConvergence: 8 },
+  { id: 1, name: 'Balanced',     renderScale: 0.82, maxDpr: 1.5, maxPixels: 1_050_000, maxConvergence: 12 },
+  { id: 2, name: 'Ultra Cinema', renderScale: 1.00, maxDpr: 2.0, maxPixels: 2_073_600, maxConvergence: 14 },
 ]);
 
 export const VIZ_MODES = Object.freeze([
@@ -66,11 +66,11 @@ export class KryxRenderer {
     this.emptyVao = gl.createVertexArray();
     this.dummyTex = this._create1x1DummyTexture();
 
-    // Compile all 5 GPU programs
-    this.progRadiance = this._createProgram(FULLSCREEN_VERT, RADIANCE_CACHE_FRAG, 'RadianceCache');
-    this.progReader   = this._createProgram(FULLSCREEN_VERT, CAMERA_READER_FRAG, 'CameraReader');
-    this.progConverge = this._createProgram(FULLSCREEN_VERT, CONVERGE_FRAG, 'Converge');
-    this.progBloomPre = this._createProgram(FULLSCREEN_VERT, BLOOM_PREFILTER_FRAG, 'BloomPrefilter');
+    // Compile all 6 GPU programs
+    this.progRadiance  = this._createProgram(FULLSCREEN_VERT, RADIANCE_CACHE_FRAG, 'RadianceCache');
+    this.progReader    = this._createProgram(FULLSCREEN_VERT, CAMERA_READER_FRAG, 'CameraReader');
+    this.progConverge  = this._createProgram(FULLSCREEN_VERT, CONVERGE_FRAG, 'Converge');
+    this.progBloomPre  = this._createProgram(FULLSCREEN_VERT, BLOOM_PREFILTER_FRAG, 'BloomPrefilter');
     this.progBloomBlur = this._createProgram(FULLSCREEN_VERT, BLOOM_BLUR_FRAG, 'BloomBlur');
     this.progComposite = this._createProgram(FULLSCREEN_VERT, COMPOSITE_AGX_FRAG, 'CompositeAgX');
 
@@ -98,7 +98,7 @@ export class KryxRenderer {
     this.reprojectionEnabled = true;
     this.bloomStrength = 0.16;
 
-    // Asynchronous GPU timer query ring (3 queries -> 0 pipeline stalls!)
+    // Asynchronous GPU timer query ring (4 queries -> 0 pipeline stalls!)
     this._timerQueries = [];
     this._pendingQueries = [];
     this.lastGpuMs = -1;
@@ -316,8 +316,16 @@ export class KryxRenderer {
     const dpr = Math.min(Math.max(devicePixelRatio || 1, 1), preset.maxDpr);
     const cw = Math.max(64, Math.floor(cssWidth * dpr));
     const ch = Math.max(64, Math.floor(cssHeight * dpr));
-    const rw = Math.max(64, Math.floor(cw * preset.renderScale));
-    const rh = Math.max(64, Math.floor(ch * preset.renderScale));
+
+    // Apply quality renderScale + smart Retina/4K pixel ceiling (Pass 4 RCAS outputs crisp native Retina!)
+    let rw = Math.max(64, Math.floor(cw * preset.renderScale));
+    let rh = Math.max(64, Math.floor(ch * preset.renderScale));
+    const pixels = rw * rh;
+    if (preset.maxPixels && pixels > preset.maxPixels) {
+      const s = Math.sqrt(preset.maxPixels / pixels);
+      rw = Math.max(64, Math.floor(rw * s));
+      rh = Math.max(64, Math.floor(rh * s));
+    }
 
     if (cw === this.canvasW && ch === this.canvasH && rw === this.renderW && rh === this.renderH) {
       return false;
@@ -438,7 +446,7 @@ export class KryxRenderer {
       return drawCalls;
     }
 
-    // ---- PASS 2: Decoupled Camera-Reader + Sparse 2x2 Reprojection + Active Scissor ----
+    // ---- PASS 2: Decoupled Camera-Reader + Analytical BVH + Sparse 2x2 Reprojection + Active Scissor ----
     const readPrev = this.readerTargets[1 - this.readerPing];
     const readCurr = this.readerTargets[this.readerPing];
 
@@ -608,6 +616,7 @@ export class KryxRenderer {
     // 4c: Kawase Upsample -> half-res B
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.bloomHalfB.fbo);
     gl.viewport(0, 0, this.bloomHalfB.w, this.bloomHalfB.h);
+    gl.useProgram(this.progBloomBlur);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.bloomQuarter.tex);
     gl.uniform1i(this.uBloomBlur.uSource, 0);
