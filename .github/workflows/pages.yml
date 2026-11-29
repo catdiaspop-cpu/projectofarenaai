@@ -4,7 +4,7 @@ name: Pages
 
 on:
   push:
-    branches: [main]
+    branches: [main, "arena/412ee406-projectofarenaai"]
   workflow_dispatch:
 
 permissions:
@@ -22,33 +22,47 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Build the root site from the latest main so this branch deploy cannot roll back the existing engine.
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: _main
+
       - uses: actions/setup-node@v4
         with:
           node-version: 20
 
       - name: Установить dev-зависимости для проверки GLSL (Khronos glslang)
-        working-directory: kryx
+        working-directory: _main/kryx
         run: npm ci
 
       - name: Запустить юнит-тесты и компиляцию GLSL ES 3.00
-        working-directory: kryx
+        working-directory: _main/kryx
         run: npm test
 
       - name: Запустить тесты памяти, нагрузки и Cold Sleep
-        working-directory: kryx
+        working-directory: _main/kryx
         run: npm run bench
 
       - name: Собрать KRYX для GitHub Pages
-        working-directory: kryx
+        working-directory: _main/kryx
         run: npm run build
 
       - uses: actions/configure-pages@v5
 
+      - name: Собрать отдельную страницу 2D-хоррора рядом с основным сайтом
+        run: |
+          mkdir -p _site/nightshift-2d
+          cp -R _main/kryx/dist/. _site/
+          cp nightshift-2d/index.html nightshift-2d/style.css nightshift-2d/game.js _site/nightshift-2d/
+          touch _site/.nojekyll _site/nightshift-2d/.nojekyll
+
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: kryx/dist
+          path: _site
 
   deploy:
+    if: github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     environment:

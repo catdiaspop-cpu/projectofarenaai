@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#080d11">
+  <meta name="description" content="Ночная смена — короткий 2D хоррор-прототип о фабрике аниматроников.">
+  <title>Ночная смена — 2D хоррор</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="./" aria-label="Ночная смена — начало">
+        <span class="brand-mark"><i></i><i></i><i></i></span>
+        <span><b>Ночная смена</b><small>ОТДЕЛ СБОРКИ · СМЕНА 01</small></span>
+      </a>
+      <div class="shift-clock"><span class="live-dot"></span><span id="clock">12:00 AM</span><span class="clock-divider">/</span><span>06:00 AM</span></div>
+      <button id="soundButton" class="icon-button" title="Звук: выкл" aria-label="Включить звук">♫<span>ЗВУК</span></button>
+    </header>
+
+    <section class="missionbar" aria-label="Задание">
+      <div class="mission-copy">
+        <span class="eyebrow">ЗАДАНИЕ СМЕНЫ</span>
+        <strong id="missionText">Собери реле и запусти линию</strong>
+      </div>
+      <div class="parts-counter" aria-label="Собранные детали"><span class="part-icon">▰</span><b id="partsCount">0</b><span>/ 3</span><div class="part-pips"><i></i><i></i><i></i></div></div>
+      <div class="threat-meter"><span class="eyebrow">ДВИЖЕНИЕ</span><div class="meter-track"><i id="threatFill"></i></div><span id="threatText">ТИХО</span></div>
+    </section>
+
+    <section class="game-frame" aria-label="Игровая сцена">
+      <canvas id="game" width="1120" height="700" aria-label="2D игра Ночная смена"></canvas>
+      <div class="scene-vignette" aria-hidden="true"></div>
+      <div class="game-hud">
+        <div class="floor-label"><span class="floor-dot"></span> ЦЕХ 04 <span class="muted">/ УПАКОВКА</span></div>
+        <div class="task-chip" id="taskChip"><span class="chip-icon">✦</span><span id="taskHint">Найди реле</span></div>
+      </div>
+      <div class="prompt" id="prompt" aria-live="polite"></div>
+
+      <div class="overlay" id="startOverlay">
+        <div class="overlay-card intro-card">
+          <div class="warning-stamp"><span>НОЧНАЯ</span><b>СМЕНА</b></div>
+          <p class="eyebrow">АРХИВ ЗАКРЫТОГО РАЗВЛЕКАТЕЛЬНОГО ЦЕНТРА</p>
+          <h1>Линия не должна<br><em>остановиться.</em></h1>
+          <p class="intro-text">Собери три реле и запусти упаковочную линию. Конвейеры ускорят тебя — или привезут к тебе того, кто бродит по цеху.</p>
+          <div class="briefing-row"><span>01:47 AM</span><span class="briefing-line"></span><span>ЦЕХ 04</span></div>
+          <button class="primary-button" id="startButton"><span>НАЧАТЬ СМЕНУ</span><b>↗</b></button>
+          <p class="controls-note">WASD / стрелки — ходить <i>·</i> Shift — бежать <i>·</i> E — взаимодействовать <i>·</i> R — реверс линии</p>
+        </div>
+      </div>
+      <div class="overlay hidden" id="endOverlay">
+        <div class="overlay-card end-card">
+          <p class="eyebrow" id="endEyebrow">СМЕНА ЗАВЕРШЕНА</p>
+          <h2 id="endTitle">Линия запущена.</h2>
+          <p id="endText">Ты продержался до утра.</p>
+          <button class="primary-button" id="restartButton"><span>ЕЩЁ ОДНА СМЕНА</span><b>↻</b></button>
+        </div>
+      </div>
+
+      <div class="touch-controls" aria-label="Сенсорное управление">
+        <div class="dpad">
+          <button data-dir="up" aria-label="Вверх">▲</button>
+          <button data-dir="left" aria-label="Влево">◀</button>
+          <button data-dir="down" aria-label="Вниз">▼</button>
+          <button data-dir="right" aria-label="Вправо">▶</button>
+        </div>
+        <div class="touch-actions"><button id="touchRun" class="round-action">БЕГ</button><button id="touchInteract" class="interact-action">E <small>ДЕЙСТВИЕ</small></button></div>
+      </div>
+    </section>
+
+    <footer class="bottom-bar">
+      <div class="control-legend"><span><kbd>W A S D</kbd> ХОДИТЬ</span><span><kbd>SHIFT</kbd> БЕЖАТЬ</span><span><kbd>E</kbd> ДЕЙСТВИЕ</span><span><kbd>R</kbd> РЕВЕРС</span></div>
+      <p id="statusLine">Пульт линии: подойди и нажми E, чтобы остановить или запустить ленту.</p>
+    </footer>
+  </main>
+  <script type="module" src="game.js"></script>
+</body>
+</html>
