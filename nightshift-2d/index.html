@@ -34,6 +34,7 @@
       <div class="game-hud">
         <div class="floor-label"><span class="floor-dot"></span> ЦЕХ 04 <span class="muted">/ УПАКОВКА</span></div>
         <div class="task-chip" id="taskChip"><span class="chip-icon">✦</span><span id="taskHint">Найди реле</span></div>
+        <button id="fullscreenExit" class="fullscreen-exit" aria-label="Выйти из полноэкранного режима" title="Выйти из полного экрана">×</button>
       </div>
       <div class="prompt" id="prompt" aria-live="polite"></div>
 
@@ -45,7 +46,7 @@
           <p class="intro-text">Собери три реле и запусти упаковочную линию. Конвейеры ускорят тебя — или привезут к тебе того, кто бродит по цеху.</p>
           <div class="briefing-row"><span>01:47 AM</span><span class="briefing-line"></span><span>ЦЕХ 04</span></div>
           <button class="primary-button" id="startButton"><span>НАЧАТЬ СМЕНУ</span><b>↗</b></button>
-          <p class="controls-note">WASD / стрелки — ходить <i>·</i> Shift — бежать <i>·</i> E — взаимодействовать <i>·</i> R — реверс линии</p>
+          <p class="controls-note">WASD / стрелки — ходить <i>·</i> Shift — бежать <i>·</i> E — действие <i>·</i> R — реверс <span class="phone-note">· телефон: поверни экран горизонтально</span></p>
         </div>
       </div>
       <div class="overlay hidden" id="endOverlay">
@@ -66,6 +67,7 @@
         </div>
         <div class="touch-actions"><button id="touchRun" class="round-action">БЕГ</button><button id="touchInteract" class="interact-action">E <small>ДЕЙСТВИЕ</small></button></div>
       </div>
+      <div class="rotate-prompt" id="rotatePrompt" aria-live="polite"><span>↻</span><b>Поверни телефон горизонтально</b><small>После поворота игра растянется на весь экран</small></div>
     </section>
 
     <footer class="bottom-bar">

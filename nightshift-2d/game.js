@@ -521,6 +521,53 @@ function frame(timestamp) {
   requestAnimationFrame(frame);
 }
 
+const appShell = document.querySelector('.app-shell');
+let fullscreenWasRequested = false;
+function isPhoneLayout() {
+  return matchMedia('(max-width: 800px)').matches || matchMedia('(pointer: coarse)').matches;
+}
+function syncPhoneOrientation() {
+  const portrait = isPhoneLayout() && matchMedia('(orientation: portrait)').matches;
+  document.body.classList.toggle('phone-portrait', portrait && document.body.classList.contains('fullscreen-game'));
+}
+async function enterImmersiveMode() {
+  document.body.classList.add('fullscreen-game');
+  if (!document.fullscreenElement && appShell.requestFullscreen) {
+    try {
+      fullscreenWasRequested = true;
+      await appShell.requestFullscreen({ navigationUI: 'hide' });
+    } catch {
+      fullscreenWasRequested = false;
+      // CSS immersive mode still fills the browser viewport if native fullscreen is unavailable.
+    }
+  }
+  if (isPhoneLayout() && screen.orientation?.lock) {
+    try { await screen.orientation.lock('landscape'); } catch { /* show rotate prompt as fallback */ }
+  }
+  syncPhoneOrientation();
+}
+async function exitImmersiveMode() {
+  document.body.classList.remove('fullscreen-game', 'phone-portrait');
+  if (screen.orientation?.unlock) screen.orientation.unlock();
+  if (document.fullscreenElement && document.exitFullscreen) {
+    try { await document.exitFullscreen(); } catch { /* browser may already have exited */ }
+  }
+}
+async function startFromUserGesture() {
+  await enterImmersiveMode();
+  startGame();
+}
+document.addEventListener('fullscreenchange', () => {
+  if (!document.fullscreenElement && fullscreenWasRequested) {
+    fullscreenWasRequested = false;
+    document.body.classList.remove('fullscreen-game', 'phone-portrait');
+    if (screen.orientation?.unlock) screen.orientation.unlock();
+  }
+});
+window.addEventListener('resize', syncPhoneOrientation);
+window.addEventListener('orientationchange', syncPhoneOrientation);
+
+document.querySelector('#fullscreenExit').addEventListener('click', exitImmersiveMode);
 window.addEventListener('keydown', (event) => {
   const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(key)) event.preventDefault();
@@ -533,8 +580,8 @@ window.addEventListener('keyup', (event) => {
   keys.delete(key);
 });
 window.addEventListener('blur', () => { keys.clear(); held.clear(); });
-document.querySelector('#startButton').addEventListener('click', startGame);
-document.querySelector('#restartButton').addEventListener('click', startGame);
+document.querySelector('#startButton').addEventListener('click', startFromUserGesture);
+document.querySelector('#restartButton').addEventListener('click', startFromUserGesture);
 document.querySelector('#soundButton').addEventListener('click', (event) => {
   soundEnabled = !soundEnabled;
   event.currentTarget.classList.toggle('is-on', soundEnabled);
