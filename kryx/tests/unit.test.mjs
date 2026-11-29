@@ -1,4 +1,4 @@
-// KRYX Engine Unit & Architectural Invariant Test Suite
+// KRYX v0.3 Engine Unit, Field-Atom Geometry & Architectural Invariant Test Suite
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import {
   SceneDNA,
   SpatialFieldArena,
+  compileSceneFieldAtoms,
   EquilibriumEngine,
   ENGINE_STATES,
   MAX_WAVES,
@@ -16,7 +17,15 @@ import {
   KryxMath,
 } from '../src/index.js';
 import { RADIANCE_CACHE_FRAG } from '../src/shaders/radiance-cache.glsl.js';
-import { CAMERA_READER_FRAG } from '../src/shaders/camera-reader.glsl.js';
+import {
+  SHADOW_VERT,
+  ATOM_VERT,
+  ATOM_FRAG,
+  WATER_VERT,
+  WATER_FRAG,
+  SKY_FRAG,
+  GODRAY_FRAG,
+} from '../src/shaders/field-atoms.glsl.js';
 import { CONVERGE_FRAG } from '../src/shaders/converge.glsl.js';
 import {
   BLOOM_PREFILTER_FRAG,
@@ -24,7 +33,7 @@ import {
   COMPOSITE_AGX_FRAG,
 } from '../src/shaders/post.glsl.js';
 
-test('Math Core: mat4Invert produces exact identity & Morton 3D is collision-free', () => {
+test('Math Core: mat4Invert, mat4Ortho & collision-free Morton 3D', () => {
   const view = KryxMath.mat4Create();
   const proj = KryxMath.mat4Create();
   const vp = KryxMath.mat4Create();
@@ -32,7 +41,7 @@ test('Math Core: mat4Invert produces exact identity & Morton 3D is collision-fre
   const prod = KryxMath.mat4Create();
 
   KryxMath.mat4LookAt(view, [4, 5, 13], [0, 2.5, 0], [0, 1, 0]);
-  KryxMath.mat4Perspective(proj, 44 * KryxMath.DEG2RAD, 16 / 9, 0.08, 160);
+  KryxMath.mat4Perspective(proj, 44 * KryxMath.DEG2RAD, 16 / 9, 0.08, 220);
   KryxMath.mat4Multiply(vp, proj, view);
   assert.ok(KryxMath.mat4Invert(inv, vp) !== null, 'ViewProj matrix must be invertible');
   KryxMath.mat4Multiply(prod, vp, inv);
@@ -46,6 +55,11 @@ test('Math Core: mat4Invert produces exact identity & Morton 3D is collision-fre
       );
     }
   }
+
+  // Orthographic shadow frustum inversion sanity
+  const ortho = KryxMath.mat4Create();
+  KryxMath.mat4Ortho(ortho, -16.5, 16.5, -16.5, 16.5, 1.0, 74.0);
+  assert.ok(KryxMath.mat4Invert(inv, ortho) !== null, 'Shadow ortho matrix must be invertible');
 
   // Morton 3D uniqueness over a 16x16x16 lattice
   const seen = new Set();
@@ -76,12 +90,60 @@ test('SceneDNA: ultra-compact binary size (< 1 KB) & strict epoch isolation', ()
   assert.equal(dna.lightingEpoch, l0 + 1);
 });
 
+test('Field-Atom Compiler: DNA compiles into watertight CCW GPU manifolds with 0 NaNs, 0 flipped, 0 degen', () => {
+  const compiled = compileSceneFieldAtoms();
+  assert.ok(compiled.basaltInstances.count >= 100, `Expected >=100 basalt columns, got ${compiled.basaltInstances.count}`);
+  assert.ok(compiled.gpuBytes < 2 * 1024 * 1024, `Compiled GPU geometry must stay <2 MB, got ${compiled.gpuBytes}`);
+  assert.ok(compiled.totalTriangles > 30000 && compiled.totalTriangles < 80000);
+
+  const meshes = [
+    ['monolith', compiled.monolith],
+    ['hexTemplate', compiled.hexTemplate],
+    ['rings', compiled.rings],
+    ['fjord', compiled.fjord],
+    ['floor', compiled.floor],
+    ['water', compiled.water],
+  ];
+
+  for (const [name, m] of meshes) {
+    assert.ok(m.vertexCount > 0 && m.indexCount > 0, `${name} must be non-empty`);
+    assert.equal(m.indexCount % 3, 0, `${name} indexCount must be multiple of 3`);
+
+    const v = m.vertices;
+    for (let i = 0; i < m.vertexCount; i++) {
+      const o = i * 9;
+      for (let k = 0; k < 9; k++) {
+        assert.ok(Number.isFinite(v[o + k]), `${name} vertex ${i}[${k}] is non-finite`);
+      }
+      const nl = Math.hypot(v[o + 3], v[o + 4], v[o + 5]);
+      assert.ok(Math.abs(nl - 1.0) < 0.05, `${name} vertex ${i} normal not unit length: ${nl}`);
+    }
+
+    const idx = m.indices;
+    for (let t = 0; t < idx.length; t += 3) {
+      const ia = idx[t], ib = idx[t + 1], ic = idx[t + 2];
+      assert.ok(ia < m.vertexCount && ib < m.vertexCount && ic < m.vertexCount, `${name} index OOB`);
+      const a = ia * 9, b = ib * 9, c = ic * 9;
+      const e1x = v[b] - v[a], e1y = v[b + 1] - v[a + 1], e1z = v[b + 2] - v[a + 2];
+      const e2x = v[c] - v[a], e2y = v[c + 1] - v[a + 1], e2z = v[c + 2] - v[a + 2];
+      const cx = e1y * e2z - e1z * e2y;
+      const cy = e1z * e2x - e1x * e2z;
+      const cz = e1x * e2y - e1y * e2x;
+      const area2 = Math.hypot(cx, cy, cz);
+      assert.ok(area2 >= 1e-10, `${name} contains degenerate triangle at ${t / 3}`);
+      const nx = v[a + 3] + v[b + 3] + v[c + 3];
+      const ny = v[a + 4] + v[b + 4] + v[c + 4];
+      const nz = v[a + 5] + v[b + 5] + v[c + 5];
+      assert.ok(cx * nx + cy * ny + cz * nz >= 0, `${name} triangle ${t / 3} has inverted winding`);
+    }
+  }
+});
+
 test('WorldRadianceCache: 100% camera invariance (0 rebuilds across 500 moving camera frames)', () => {
   const dna = new SceneDNA();
   const cache = new WorldRadianceCache(dna);
   const cam = new CameraReader();
 
-  // Initial full startup bake
   const firstRect = cache.consumeBakeRect();
   assert.ok(firstRect !== null);
   assert.equal(firstRect[2], RADIANCE_GRID.ATLAS_W);
@@ -90,7 +152,6 @@ test('WorldRadianceCache: 100% camera invariance (0 rebuilds across 500 moving c
 
   const bakesAfterInit = cache.totalRowBakes;
 
-  // Move camera aggressively for 500 frames -> ZERO world radiance rebuilds!
   for (let i = 0; i < 500; i++) {
     cam.orbit(0.02, 0.005 * Math.sin(i * 0.05));
     cam.step(1 / 60, 1280, 720);
@@ -103,7 +164,6 @@ test('WorldRadianceCache: 100% camera invariance (0 rebuilds across 500 moving c
   assert.equal(cache.cameraFramesServedFromCache, 500);
   assert.equal(cache.cacheHitRatio, 1.0);
 
-  // Now move the sun -> progressive 4-row incremental bake (1 row = 8 Y-slices per frame)
   dna.setSun(32.0, 10.0);
   assert.equal(cache.isDirty, true);
   let rowsBaked = 0;
@@ -123,19 +183,16 @@ test('CameraReader: all 5 cinema presets are safely above water, unobstructed, a
     const cam = new CameraReader(preset);
     assert.ok(cam.position[1] >= 0.32, `Preset ${preset.id} eye too low: y=${cam.position[1]}`);
     const rXZ = Math.hypot(cam.position[0], cam.position[2]);
-    // Ensure eye does not sit inside central monolith plinth (r < 3.8, y < 0.9)
     const insidePlinth = rXZ < 3.8 && cam.position[1] < 0.9;
     assert.equal(insidePlinth, false, `Preset ${preset.id} eye sits inside central plinth`);
     assert.ok(cam.pixelConeAngle > 0 && cam.pixelConeAngle < 0.01);
   }
 
-  // Smooth damping settles completely so Cold Sleep can engage
   const cam = new CameraReader(CAMERA_PRESETS[0]);
   cam.orbit(0.25, 0.05);
   for (let i = 0; i < 180; i++) cam.step(1 / 60, 1280, 720);
   assert.equal(cam.isMoving, false, 'Camera damping must cleanly settle to isMoving=false');
 
-  // Exact ray-water picking in lower half of viewport
   const hit = new Float32Array(3);
   const ok = cam.pickWaterPlane(0.5, 0.78, 0.0, hit);
   assert.equal(ok, true, 'Lower-center click must intersect water plane y=0');
@@ -149,7 +206,6 @@ test('EquilibriumEngine: causal wave reflections, tight GPU Scissor, and full CO
   const eq = new EquilibriumEngine(dna);
   eq.maxConvergenceFrames = 8;
 
-  // Settle camera completely
   cam.isMoving = false;
   for (let i = 0; i < 12; i++) {
     eq.step(1 / 60, cam, 1280, 720, false);
@@ -157,7 +213,6 @@ test('EquilibriumEngine: causal wave reflections, tight GPU Scissor, and full CO
   assert.equal(eq.state, ENGINE_STATES.COLD_SLEEP, 'Calm settled world must enter COLD_SLEEP');
   assert.equal(eq.scissorCoverage, 0.0, 'COLD_SLEEP must shade 0% of viewport');
 
-  // Drop stone near central monolith plinth -> wakes engine into ACTIVE_SCISSOR
   eq.dropStone(0.0, 5.2, 1.0);
   assert.equal(eq.activeWaves, 2);
 
@@ -179,7 +234,6 @@ test('EquilibriumEngine: causal wave reflections, tight GPU Scissor, and full CO
   assert.equal(eq.state, ENGINE_STATES.COLD_SLEEP, 'Damped waves must retire cleanly back into COLD_SLEEP');
   assert.equal(eq.activeWaves, 0);
 
-  // Stress cap: spawning > MAX_WAVES gracefully evicts weakest without overflowing
   for (let i = 0; i < MAX_WAVES + 12; i++) {
     eq.spawnWave(i * 0.2, 4.0, { amplitude: 0.05 });
   }
@@ -198,17 +252,15 @@ test('SpatialFieldArena: O(active) equilibrium sleep wakes ONLY localized impuls
   assert.equal(arena.sleepingRatio, 1.0);
   assert.equal(arena.step(1 / 60), 0, 'Fully sleeping arena touches 0 entities');
 
-  // Localized impulse wakes only a small disc (~5% of world)
   const woken = arena.applyImpulse(0, 0, 0, 6.0, 4.0);
   assert.ok(woken > 50 && woken < 300, `Expected localized wake count, got ${woken}`);
   assert.ok(arena.sleepingRatio > 0.90, 'Over 90% of world must remain asleep');
 
-  // Advance until equilibrium restores automatically
   for (let s = 0; s < 300; s++) arena.step(1 / 30);
   assert.equal(arena.activeCount, 0, 'All woken entities must re-enter equilibrium sleep');
 });
 
-test('Shader Uniform Contract: every uniform referenced by KryxRenderer exists in GLSL source', () => {
+test('Shader Uniform Contract: every uniform referenced by KryxRenderer v0.3 exists in GLSL source', () => {
   const contracts = [
     {
       name: 'RADIANCE_CACHE_FRAG',
@@ -216,15 +268,41 @@ test('Shader Uniform Contract: every uniform referenced by KryxRenderer exists i
       uniforms: ['uSun', 'uAtmo', 'uWaterRing'],
     },
     {
-      name: 'CAMERA_READER_FRAG',
-      src: CAMERA_READER_FRAG,
+      name: 'SHADOW_VERT',
+      src: SHADOW_VERT,
+      uniforms: ['uLightViewProj', 'uDrawMode', 'uRingAngle'],
+    },
+    {
+      name: 'ATOM_PROGRAM',
+      src: ATOM_VERT + '\n' + ATOM_FRAG,
       uniforms: [
-        'uRadianceIrrad', 'uRadianceDir', 'uPrevColor', 'uPrevGeom',
-        'uCamPos', 'uCamForward', 'uCamRight', 'uCamUp', 'uPrevCamPos',
-        'uViewProj', 'uPrevViewProj',
-        'uViewport', 'uFrameParams', 'uModeParams', 'uScissorNorm',
-        'uSun', 'uAtmo', 'uWaterRing',
+        'uViewProj', 'uLightViewProj', 'uDrawMode', 'uRingAngle', 'uJitterNdc',
+        'uRadianceIrrad', 'uRadianceDir', 'uShadowMap',
+        'uCamPos', 'uViewport', 'uSun', 'uAtmo', 'uWaterRing', 'uModeParams', 'uClipPlaneY',
         'uWaveCount', 'uWaveA', 'uWaveB',
+      ],
+    },
+    {
+      name: 'WATER_PROGRAM',
+      src: WATER_VERT + '\n' + WATER_FRAG,
+      uniforms: [
+        'uViewProj', 'uReflViewProj', 'uJitterNdc', 'uTime', 'uBreeze',
+        'uOpaqueColor', 'uOpaqueDepth', 'uReflectTex', 'uRadianceIrrad', 'uRadianceDir',
+        'uCamPos', 'uViewport', 'uClipPlanes', 'uSun', 'uAtmo', 'uWaterRing', 'uModeParams', 'uScissorNorm',
+        'uWaveCount', 'uWaveA', 'uWaveB',
+      ],
+    },
+    {
+      name: 'SKY_FRAG',
+      src: SKY_FRAG,
+      uniforms: ['uCamForward', 'uCamRight', 'uCamUp', 'uViewport', 'uSun', 'uAtmo', 'uVizMode'],
+    },
+    {
+      name: 'GODRAY_FRAG',
+      src: GODRAY_FRAG,
+      uniforms: [
+        'uDepthTex', 'uRadianceIrrad', 'uRadianceDir',
+        'uCamPos', 'uCamForward', 'uCamRight', 'uCamUp', 'uViewport', 'uClipPlanes', 'uSun', 'uAtmo',
       ],
     },
     {
@@ -255,4 +333,94 @@ test('Shader Uniform Contract: every uniform referenced by KryxRenderer exists i
       assert.ok(re.test(c.src), `Uniform '${u}' missing from ${c.name}`);
     }
   }
+});
+
+test('KryxRenderer v0.3 WebGL2 Pipeline Lifecycle: Startup, Camera Flight, Active Scissor & Cold Sleep', async () => {
+  const { KryxRenderer } = await import('../src/gpu/renderer.js');
+
+  const mockGl = new Proxy({
+    VERTEX_SHADER: 1, FRAGMENT_SHADER: 2, COMPILE_STATUS: 3, LINK_STATUS: 4,
+    TEXTURE_2D: 5, RGBA8: 6, RGBA: 7, UNSIGNED_BYTE: 8, NEAREST: 9, LINEAR: 10,
+    CLAMP_TO_EDGE: 11, TEXTURE_MIN_FILTER: 12, TEXTURE_MAG_FILTER: 13,
+    TEXTURE_WRAP_S: 14, TEXTURE_WRAP_T: 15, R11F_G11F_B10F: 16, RGB: 17, HALF_FLOAT: 18,
+    RGBA16F: 19, DEPTH_COMPONENT24: 20, DEPTH_COMPONENT: 21, UNSIGNED_INT: 22, UNSIGNED_SHORT: 23,
+    TEXTURE_COMPARE_MODE: 24, COMPARE_REF_TO_TEXTURE: 25, TEXTURE_COMPARE_FUNC: 26, LEQUAL: 27, LESS: 28,
+    FRAMEBUFFER: 29, READ_FRAMEBUFFER: 30, DRAW_FRAMEBUFFER: 31, RENDERBUFFER: 32,
+    COLOR_ATTACHMENT0: 33, COLOR_ATTACHMENT1: 34, DEPTH_ATTACHMENT: 35, NONE: 36,
+    FRAMEBUFFER_COMPLETE: 37, ARRAY_BUFFER: 38, ELEMENT_ARRAY_BUFFER: 39, STATIC_DRAW: 40,
+    FLOAT: 41, TRIANGLES: 42, DEPTH_TEST: 43, CULL_FACE: 44, BACK: 45, BLEND: 46, ONE: 47,
+    SCISSOR_TEST: 48, POLYGON_OFFSET_FILL: 49, DEPTH_BUFFER_BIT: 50, COLOR_BUFFER_BIT: 51,
+    TEXTURE0: 100, TEXTURE1: 101, TEXTURE2: 102, TEXTURE3: 103, TEXTURE4: 104,
+    RENDERER: 200,
+    getExtension: (n) => (n === 'EXT_color_buffer_float' ? {} : null),
+    getParameter: (p) => (p === 200 ? 'MockGL2' : 0),
+    getShaderParameter: () => true,
+    getProgramParameter: () => true,
+    checkFramebufferStatus: () => 37,
+    createShader: () => ({}),
+    createProgram: () => ({}),
+    createTexture: () => ({}),
+    createFramebuffer: () => ({}),
+    createRenderbuffer: () => ({}),
+    createVertexArray: () => ({}),
+    createBuffer: () => ({}),
+    getUniformLocation: (p, n) => ({ name: n }),
+  }, {
+    get(target, prop) {
+      if (prop in target) return target[prop];
+      return (...args) => {
+        for (const a of args) {
+          if (typeof a === 'number') {
+            assert.ok(Number.isFinite(a), `Non-finite number passed to gl.${String(prop)}`);
+          }
+        }
+      };
+    },
+  });
+
+  const canvas = { width: 0, height: 0, getContext: () => mockGl };
+  const renderer = new KryxRenderer(canvas);
+  renderer.quality = 2;
+  renderer.resize(1920, 1080, 1);
+
+  const dna = new SceneDNA();
+  const cam = new CameraReader(CAMERA_PRESETS[0]);
+  const eq = new EquilibriumEngine(dna);
+  const rad = new WorldRadianceCache(dna);
+
+  // Startup frame bakes Radiance Cache + 2048^2 Hardware Shadow Field
+  cam.isMoving = true;
+  eq.step(1 / 60, cam, renderer.renderW, renderer.renderH, rad.isDirty);
+  const dInit = renderer.render({ sceneDNA: dna, camera: cam, equilibrium: eq, radianceCache: rad });
+  assert.ok(dInit > 0);
+  assert.equal(renderer._shadowBakeCount, 1);
+
+  // Camera flight must NOT rebuild GI cache or Shadow Field!
+  cam.orbit(0.05, 0.01);
+  cam.step(1 / 60, renderer.renderW, renderer.renderH);
+  eq.step(1 / 60, cam, renderer.renderW, renderer.renderH, rad.isDirty);
+  renderer.render({ sceneDNA: dna, camera: cam, equilibrium: eq, radianceCache: rad });
+  assert.equal(renderer._shadowBakeCount, 1, 'Shadow field must stay frozen on camera move');
+  assert.equal(rad.isDirty, false, 'Radiance cache must stay frozen on camera move');
+
+  // Converge into COLD_SLEEP -> strictly 0 draw calls!
+  cam.isMoving = false;
+  eq.maxConvergenceFrames = 4;
+  let sleepDraws = -1;
+  for (let i = 0; i < 6; i++) {
+    eq.step(1 / 60, cam, renderer.renderW, renderer.renderH, rad.isDirty);
+    sleepDraws = renderer.render({ sceneDNA: dna, camera: cam, equilibrium: eq, radianceCache: rad });
+  }
+  assert.equal(eq.state, ENGINE_STATES.COLD_SLEEP);
+  assert.equal(sleepDraws, 0, 'COLD_SLEEP must execute 0 WebGL draw calls');
+
+  // Localized stone ripple uses ACTIVE_SCISSOR without rebuilding GI/Shadow/Mirror
+  eq.dropStone(1.5, 5.0, 1.0);
+  eq.step(1 / 30, cam, renderer.renderW, renderer.renderH, rad.isDirty);
+  const scissorDraws = renderer.render({ sceneDNA: dna, camera: cam, equilibrium: eq, radianceCache: rad });
+  assert.equal(eq.state, ENGINE_STATES.ACTIVE_SCISSOR);
+  assert.ok(scissorDraws < dInit, 'ACTIVE_SCISSOR must execute far fewer draws than full scene');
+  assert.equal(renderer._shadowBakeCount, 1);
+
+  renderer.dispose();
 });

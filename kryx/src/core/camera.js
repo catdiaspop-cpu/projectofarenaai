@@ -73,7 +73,7 @@ export class CameraReader {
   constructor(initial = CAMERA_PRESETS[0]) {
     this.fovDeg = initial.fovDeg ?? 44;
     this.near = 0.08;
-    this.far = 160.0;
+    this.far = 220.0;
     this.aspect = 16 / 9;
 
     // Orbit target & current/goal spherical coordinates for silky damping

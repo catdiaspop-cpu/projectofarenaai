@@ -63,7 +63,7 @@ function updateTelemetryUI(p) {
     elStateLabel.textContent = 'COLD SLEEP · 0%';
   } else if (p.state === ENGINE_STATES.ACTIVE_MOTION) {
     elStatePill.classList.add('motion');
-    elStateLabel.textContent = 'REPROJECT';
+    elStateLabel.textContent = 'FIELD ATOMS';
   } else if (p.state === ENGINE_STATES.ACTIVE_SCISSOR) {
     elStatePill.classList.add('scissor');
     elStateLabel.textContent = `SCISSOR ${Math.round(p.scissorCoveragePct)}%`;
@@ -259,7 +259,8 @@ btnBench.addEventListener('click', async () => {
 
     benchResults.innerHTML = `
       <div class="bench-row"><span>Разрешение</span><span>${res.resolution}</span></div>
-      <div class="bench-row"><span>ДНК всей 3D-сцены</span><span style="color:#f7b342">${res.sceneDnaBytes} байт</span></div>
+      <div class="bench-row"><span>ДНК всей 3D-сцены</span><span style="color:#f7b342">${res.sceneDnaBytes} байт (0 .glb)</span></div>
+      <div class="bench-row"><span>Атомы Поля (DNA→GPU)</span><span style="color:#47e6ff">${res.fieldTriangles.toLocaleString('ru-RU')} тр. (${res.fieldCompileMs}ms)</span></div>
       <div class="bench-row"><span>VRAM буферов</span><span style="color:#47e6ff">${res.vramMB} MB</span></div>
       ${res.jsHeapMB !== null ? `<div class="bench-row"><span>JS Heap</span><span>${res.jsHeapMB} MB</span></div>` : ''}
       <div class="bench-row"><span>Полёт камеры</span><span style="color:#34f5a8">${res.flightFps} FPS (${res.flightCpuMs}ms CPU)</span></div>
