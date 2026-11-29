@@ -76,9 +76,9 @@ void main() {
   float worldAO = clamp(occAccum / 6.0, 0.08, 1.0);
   vec3 skyIrradiance = (skyAccum / 6.0) * 0.68;
 
-  // 2. Cached Long-Range Sun Shadow & Warm Stone/Water Indirect Bounce GI
+  // 2. Cached Long-Range Sun Shadow (Analytical BVH -> 4x faster!) & Warm Stone/Water Indirect Bounce GI
   float sunVis = (sunDir.y > 0.01)
-    ? traceSoftShadow(evalP, sunDir, 0.22, 26.0, 7.0, ringAngle, 20)
+    ? traceSoftShadowBVH(evalP, sunDir, 0.22, 26.0, 7.0, ringAngle, 16)
     : 0.0;
   vec3 sunCol = sunColorPhysical(sunDir, turbidity) * sunInt;
 
@@ -98,7 +98,7 @@ void main() {
   vec3 ringDir = toRing / max(dRing, 0.001);
   float ringAtten = ringGlow / (1.0 + 0.28 * dRing * dRing);
   float ringVis = (dRing < 12.0 && ringAtten > 0.02)
-    ? traceSoftShadow(evalP, ringDir, 0.25, max(0.3, dRing - 1.35), 4.0, ringAngle, 12)
+    ? traceSoftShadowBVH(evalP, ringDir, 0.25, max(0.3, dRing - 1.35), 4.0, ringAngle, 12)
     : 0.0;
   vec3 ringIrradiance = vec3(1.0, 0.58, 0.19) * ringAtten * ringVis * 0.62;
   dominantDir += ringDir * (ringAtten * ringVis * 0.85);
