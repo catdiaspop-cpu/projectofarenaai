@@ -47,19 +47,13 @@ function measureBundle(dir) {
   return { files: files.length, rawBytes, gzipBytes };
 }
 
-function calcVramBytes(rw, rh, reflScale, geomBytes) {
-  const radBytes = RADIANCE_GRID.VRAM_BYTES;              // 2.00 MB (2 x RGBA16F)
-  const shadowBytes = SHADOW_MAP_SIZE * SHADOW_MAP_SIZE * 4; // 16.00 MB (2048x2048 DEPTH24 PCF)
-  const opaqueBytes = rw * rh * (4 + 4);                  // R11F_G11F_B10F + DEPTH24
-  const sceneBytes = rw * rh * (4 + 4);                   // R11F_G11F_B10F + DEPTH24 RB
-  const reflW = Math.max(64, Math.floor(rw * reflScale));
-  const reflH = Math.max(64, Math.floor(rh * reflScale));
-  const reflBytes = reflW * reflH * (4 + 4);              // Half-res Planar Mirror FBO
-  const accumBytes = 2 * rw * rh * 4;                     // 2x R11F_G11F_B10F Cold SSAA
-  const bw = Math.max(32, rw >> 1), bh = Math.max(32, rh >> 1);
-  const qw = Math.max(16, rw >> 2), qh = Math.max(16, rh >> 2);
-  const bloomBytes = (2 * bw * bh + qw * qh) * 4;
-  return radBytes + shadowBytes + geomBytes + opaqueBytes + sceneBytes + reflBytes + accumBytes + bloomBytes;
+function calcInvariantVramBytes(geomBytes) {
+  const radBytes = 512 * 256 * (8 + 4);                         // 1.50 MB (RGBA16F + RGBA8 3D GI Cache)
+  const matBytes = Math.round(512 * 512 * 6 * 4 * 2 * 1.333);   // 16.00 MB (2 x 512^2x6 mipmapped Geology Arrays)
+  const shadowBytes = SHADOW_MAP_SIZE * SHADOW_MAP_SIZE * 4;    // 4.00 MB (1024^2 DEPTH24 Hardware PCF)
+  const cubeBytes = Math.round(512 * 512 * 6 * 4 * 1.333) + 512 * 512 * 4; // 9.00 MB (512^2x6 Reflection Cubemap)
+  // ZERO per-frame intermediate HDR / Opaque / Mirror / Bloom / Accum FBOs!
+  return radBytes + matBytes + shadowBytes + cubeBytes + geomBytes;
 }
 
 function forceGC() {
@@ -74,7 +68,7 @@ function fmt(n, digits = 2) {
 }
 
 console.log('========================================================================');
-console.log('  KRYX v0.3 Field-Atom Continuum — Memory, Load & Zero-Alloc Benchmarks');
+console.log('  KRYX v0.4 Invariant Field Single-Pass — Memory & Zero-Alloc Benchmarks');
 console.log('========================================================================\n');
 
 // -----------------------------------------------------------------------------
@@ -90,24 +84,16 @@ const tCompile0 = performance.now();
 const compiled = compileSceneFieldAtoms();
 const compileMs = performance.now() - tCompile0;
 
-console.log('1. FOOTPRINT, DNA->GPU FIELD-ATOM COMPILER & MEMORY ECONOMY');
+const totalVramMB = calcInvariantVramBytes(compiled.gpuBytes) / (1024 * 1024);
+
+console.log('1. FOOTPRINT, DNA->GPU FIELD-ATOM COMPILER & ZERO-FLUSH VRAM');
 console.log(`   Core Library + All Shaders : ${srcBundle.files} files | ${fmt(srcBundle.rawBytes / 1024, 1)} KB raw | ${fmt(srcBundle.gzipBytes / 1024, 1)} KB gzip`);
 console.log(`   Runtime Dependencies       : 0 (Zero external packages, 0 .glb models, 0 PNG textures!)`);
 console.log(`   Compiled 3D Scene DNA      : ${dna.byteLength} bytes (entire world law)`);
-console.log(`   DNA -> GPU Field Atoms     : ${compiled.totalTriangles.toLocaleString()} tris (${compiled.basaltInstances.count} instanced basalt cols) in ${fmt(compileMs, 2)} ms (${fmt(compiled.gpuBytes / 1024, 1)} KB GPU VBO/IBO)`);
+console.log(`   DNA -> GPU Field Atoms     : ${compiled.totalTriangles.toLocaleString()} tris (${compiled.basaltInstances.count} basalt cols, ${compiled.boulderInstances.count} boulders, ${compiled.floraInstances.count} flora, ${compiled.motes.count} motes) in ${fmt(compileMs, 2)} ms (${fmt(compiled.gpuBytes / 1024, 1)} KB VBO/IBO)`);
 console.log(`   Causal Wave Physics Pool   : ${eqSize} bytes (24 dispersive packets + reflection masks)`);
-console.log(`   Frozen World Light Fields  : ${fmt(RADIANCE_GRID.VRAM_BYTES / (1024 * 1024), 2)} MB 3D GI Cache + ${fmt((SHADOW_MAP_SIZE * SHADOW_MAP_SIZE * 4) / (1024 * 1024), 2)} MB 2048² PCF Shadow Field (0 ms on camera move!)`);
-
-const resProfiles = [
-  ['Eco Cold     (1280×720,  0.92 MP)', 1280, 720, 0.35],
-  ['Balanced     (1600×900,  1.44 MP)', 1600, 900, 0.50],
-  ['Ultra Cinema (1920×1080, 2.07 MP + Native Retina RCAS)', 1920, 1080, 0.50],
-];
-console.log('   Total GPU VRAM Budget (GI + Shadow + Mirror + Field Atoms + HDR + Bloom):');
-for (const [label, rw, rh, reflScale] of resProfiles) {
-  const mb = calcVramBytes(rw, rh, reflScale, compiled.gpuBytes) / (1024 * 1024);
-  console.log(`     - ${label.padEnd(55)} : ${fmt(mb, 2)} MB`);
-}
+console.log(`   Per-Frame Render Passes    : 1 SINGLE direct-to-screen Hardware-MSAA pass (0 intermediate FBO flushes!)`);
+console.log(`   Total Invariant GPU VRAM   : ${fmt(totalVramMB, 2)} MB (Resolution-independent! GI + 6×512² Geology + 1024² Shadow + 512²×6 Cubemap)`);
 
 // -----------------------------------------------------------------------------
 // 2. ZERO-ALLOCATION & V8 HEAP STABILITY TEST (25,000 LIVE ENGINE FRAMES)
@@ -130,7 +116,7 @@ console.log('\n2. ZERO-ALLOCATION & GC CHURN VERIFICATION (25,000 engine frames)
       nowMs: i * 16.6,
       cpuMs: 0.02,
       gpuMs: 1.4,
-      drawCalls: 14,
+      drawCalls: 9,
       state: eq.state,
       scissorCoverage: eq.scissorCoverage,
       reprojectionActive: true,
@@ -140,7 +126,7 @@ console.log('\n2. ZERO-ALLOCATION & GC CHURN VERIFICATION (25,000 engine frames)
       activeWaves: eq.activeWaves,
       totalEnergy: eq.totalEnergy,
       sceneDnaBytes: scene.byteLength,
-      vramBytes: calcVramBytes(1600, 900, 0.5, compiled.gpuBytes),
+      vramBytes: calcInvariantVramBytes(compiled.gpuBytes),
     });
   }
 

@@ -1,4 +1,4 @@
-// KRYX v0.3 GLSL ES 3.00 Real Khronos Compiler Verification Suite
+// KRYX v0.4 GLSL ES 3.00 Real Khronos Compiler Verification Suite
 // Compiles every single KRYX vertex & fragment shader through official Khronos glslang WASM
 // to guarantee 100% strict GLSL ES 3.00 compliance across Chrome, Safari, Firefox, Metal, Vulkan & ANGLE.
 
@@ -8,6 +8,7 @@ import { createGlslang } from 'glslang-wasm';
 
 import { FULLSCREEN_VERT } from '../src/shaders/common.glsl.js';
 import { RADIANCE_CACHE_FRAG } from '../src/shaders/radiance-cache.glsl.js';
+import { MATERIAL_FORGE_FRAG } from '../src/shaders/material-forge.glsl.js';
 import {
   SHADOW_VERT,
   SHADOW_FRAG,
@@ -17,18 +18,14 @@ import {
   WATER_FRAG,
   SKY_VERT,
   SKY_FRAG,
-  GODRAY_FRAG,
-} from '../src/shaders/field-atoms.glsl.js';
-import { CONVERGE_FRAG } from '../src/shaders/converge.glsl.js';
-import {
-  BLOOM_PREFILTER_FRAG,
-  BLOOM_BLUR_FRAG,
-  COMPOSITE_AGX_FRAG,
-} from '../src/shaders/post.glsl.js';
+  MOTE_VERT,
+  MOTE_FRAG,
+} from '../src/shaders/invariant-pass.glsl.js';
 
 const SHADERS = [
   { name: 'FULLSCREEN_VERT', stage: 'vertex', source: FULLSCREEN_VERT },
   { name: 'RADIANCE_CACHE_FRAG', stage: 'fragment', source: RADIANCE_CACHE_FRAG },
+  { name: 'MATERIAL_FORGE_FRAG', stage: 'fragment', source: MATERIAL_FORGE_FRAG },
   { name: 'SHADOW_VERT', stage: 'vertex', source: SHADOW_VERT },
   { name: 'SHADOW_FRAG', stage: 'fragment', source: SHADOW_FRAG },
   { name: 'ATOM_VERT', stage: 'vertex', source: ATOM_VERT },
@@ -37,14 +34,11 @@ const SHADERS = [
   { name: 'WATER_FRAG', stage: 'fragment', source: WATER_FRAG },
   { name: 'SKY_VERT', stage: 'vertex', source: SKY_VERT },
   { name: 'SKY_FRAG', stage: 'fragment', source: SKY_FRAG },
-  { name: 'GODRAY_FRAG', stage: 'fragment', source: GODRAY_FRAG },
-  { name: 'CONVERGE_FRAG', stage: 'fragment', source: CONVERGE_FRAG },
-  { name: 'BLOOM_PREFILTER_FRAG', stage: 'fragment', source: BLOOM_PREFILTER_FRAG },
-  { name: 'BLOOM_BLUR_FRAG', stage: 'fragment', source: BLOOM_BLUR_FRAG },
-  { name: 'COMPOSITE_AGX_FRAG', stage: 'fragment', source: COMPOSITE_AGX_FRAG },
+  { name: 'MOTE_VERT', stage: 'vertex', source: MOTE_VERT },
+  { name: 'MOTE_FRAG', stage: 'fragment', source: MOTE_FRAG },
 ];
 
-test('All KRYX v0.3 GLSL ES 3.00 shaders pass strict Khronos glslang compilation', async (t) => {
+test('All KRYX v0.4 GLSL ES 3.00 shaders pass strict Khronos glslang compilation', async (t) => {
   const glslang = await createGlslang();
   try {
     for (const shader of SHADERS) {
