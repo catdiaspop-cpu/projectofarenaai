@@ -510,12 +510,234 @@ input[type='range']::-webkit-slider-thumb {
   color: #a6f2ff;
 }
 
+.dock-btn.play {
+  background: linear-gradient(135deg, rgba(52, 245, 168, 0.22), rgba(71, 230, 255, 0.24));
+  border-color: rgba(52, 245, 168, 0.65);
+  color: #eafff6;
+  font-weight: 700;
+}
+
+.dock-btn.play.active {
+  background: linear-gradient(135deg, rgba(247, 179, 66, 0.28), rgba(71, 230, 255, 0.24));
+  border-color: rgba(247, 179, 66, 0.72);
+  color: #fff6e2;
+}
+
 .hint-strip {
   font-size: 11px;
   color: rgba(226, 240, 255, 0.72);
   text-shadow: 0 1px 6px rgba(0, 0, 0, 0.85);
   letter-spacing: 0.02em;
   text-align: center;
+}
+
+/* ============================================================================
+   KRYX v0.5 Mobile & Desktop Playable Character Game Controls Overlay
+   ============================================================================ */
+.game-overlay {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 14;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.22s ease, visibility 0.22s ease;
+}
+
+.game-overlay.active {
+  opacity: 1;
+  visibility: visible;
+}
+
+.quest-pill {
+  position: absolute;
+  top: max(14px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  border-color: rgba(71, 230, 255, 0.42);
+  white-space: nowrap;
+}
+
+.quest-icon {
+  color: var(--cryo);
+  font-size: 13px;
+  text-shadow: 0 0 10px rgba(71, 230, 255, 0.8);
+}
+
+.quest-score {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--amber);
+  padding-left: 6px;
+  border-left: 1px solid var(--border);
+}
+
+.quest-mini-btn {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--border);
+  color: var(--text);
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  font-size: 13px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.quest-toast {
+  position: absolute;
+  top: 64px;
+  left: 50%;
+  transform: translateX(-50%) translateY(-8px);
+  padding: 8px 16px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #e8fff6;
+  border-color: rgba(52, 245, 168, 0.65);
+  background: rgba(6, 22, 26, 0.84);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+
+.quest-toast.visible {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+/* Virtual Thumbstick (Bottom-Left) */
+.touch-stick-zone {
+  position: absolute;
+  left: max(18px, env(safe-area-inset-left));
+  bottom: max(26px, env(safe-area-inset-bottom));
+  width: 140px;
+  height: 140px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.stick-base {
+  position: relative;
+  width: 118px;
+  height: 118px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(16, 28, 42, 0.45) 0%, rgba(8, 14, 24, 0.72) 100%);
+  border: 1.5px solid rgba(125, 224, 255, 0.34);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.48), inset 0 0 18px rgba(71, 230, 255, 0.12);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.stick-ring {
+  position: absolute;
+  inset: 14px;
+  border-radius: 50%;
+  border: 1px dashed rgba(125, 224, 255, 0.24);
+}
+
+.stick-knob {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 50px;
+  height: 50px;
+  margin-left: -25px;
+  margin-top: -25px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 32%, rgba(160, 242, 255, 0.92), rgba(45, 175, 225, 0.72));
+  border: 2px solid rgba(255, 255, 255, 0.65);
+  box-shadow: 0 4px 16px rgba(71, 230, 255, 0.45);
+  transform: translate3d(0, 0, 0);
+  will-change: transform;
+}
+
+/* Ergonomic Thumb-Arc Action Buttons (Bottom-Right) */
+.touch-actions {
+  position: absolute;
+  right: max(18px, env(safe-area-inset-right));
+  bottom: max(26px, env(safe-area-inset-bottom));
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  pointer-events: none;
+}
+
+.touch-btn {
+  pointer-events: auto;
+  touch-action: none;
+  border-radius: 50%;
+  border: 1.5px solid rgba(168, 218, 255, 0.36);
+  background: rgba(8, 14, 24, 0.72);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  font-weight: 700;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.46);
+  cursor: pointer;
+  transition: transform 0.08s ease, background 0.14s ease, border-color 0.14s ease;
+}
+
+.touch-btn span {
+  font-size: 18px;
+  line-height: 1;
+}
+
+.touch-btn small {
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.touch-btn.primary {
+  width: 72px;
+  height: 72px;
+  border-color: rgba(71, 230, 255, 0.58);
+  background: radial-gradient(circle at 30% 25%, rgba(71, 230, 255, 0.28), rgba(8, 16, 28, 0.8));
+}
+
+.touch-btn.accent {
+  width: 62px;
+  height: 62px;
+  margin-bottom: 34px;
+  border-color: rgba(247, 179, 66, 0.62);
+  background: radial-gradient(circle at 30% 25%, rgba(247, 179, 66, 0.26), rgba(14, 14, 22, 0.8));
+  color: #ffe2a4;
+}
+
+.touch-btn.small {
+  width: 52px;
+  height: 52px;
+  margin-bottom: 8px;
+}
+
+.touch-btn:active,
+.touch-btn.pressed {
+  transform: scale(0.92);
+  border-color: #ffffff;
+  background: rgba(71, 230, 255, 0.38);
+}
+
+.touch-btn.small.active {
+  border-color: var(--emerald);
+  background: rgba(52, 245, 168, 0.26);
+  color: var(--emerald);
 }
 
 /* Error Fallback Banner */
@@ -560,20 +782,77 @@ input[type='range']::-webkit-slider-thumb {
   display: block;
 }
 
+/* Player Mode compact layout so controls never cover touch joystick */
+body.player-mode .bottom-dock {
+  bottom: auto;
+  top: max(14px, env(safe-area-inset-top));
+  left: auto;
+  right: 16px;
+  transform: none;
+}
+
+body.player-mode .bottom-dock .dock-row {
+  padding: 4px 6px;
+}
+
+body.player-mode .bottom-dock .dock-divider,
+body.player-mode #preset-buttons,
+body.player-mode #viz-buttons,
+body.player-mode #btn-drop-stone,
+body.player-mode #btn-sleep,
+body.player-mode .hint-strip {
+  display: none !important;
+}
+
+body.player-mode .inspector-wrap {
+  top: 62px;
+}
+
 @media (max-width: 780px) {
   .telemetry-card {
     width: calc(100vw - 24px);
     left: 12px;
-    top: 10px;
+    top: max(10px, env(safe-area-inset-top));
+    padding: 8px 10px;
+  }
+  body.player-mode .telemetry-card {
+    width: auto;
+    max-width: 175px;
+  }
+  body.player-mode .telemetry-card .metrics-grid,
+  body.player-mode .telemetry-card .energy-bar-wrap {
+    display: none;
+  }
+  body.player-mode .quest-pill {
+    top: max(54px, calc(env(safe-area-inset-top) + 44px));
+    font-size: 11px;
+    padding: 5px 10px;
   }
   .inspector-wrap {
     top: auto;
     bottom: 110px;
     right: 12px;
     width: calc(100vw - 24px);
-    max-height: 48vh;
+    max-height: 46vh;
+  }
+  body.player-mode .inspector-wrap {
+    top: 56px;
+    bottom: auto;
+    right: 12px;
+    width: 240px;
   }
   .hint-strip {
     display: none;
+  }
+  .touch-stick-zone {
+    left: 10px;
+    bottom: max(18px, env(safe-area-inset-bottom));
+    width: 132px;
+    height: 132px;
+  }
+  .touch-actions {
+    right: 14px;
+    bottom: max(20px, env(safe-area-inset-bottom));
+    gap: 10px;
   }
 }

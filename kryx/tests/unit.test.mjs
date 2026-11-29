@@ -8,6 +8,12 @@ import {
   SpatialFieldArena,
   MeshBuilder,
   KryxWorld,
+  KryxPlayer,
+  buildPlayerGeometry,
+  KryxGame,
+  InputManager,
+  parseOBJ,
+  SHADOW_MAP_SIZE,
   VERTEX_FLOATS,
   MATERIAL_IDS,
   compileSceneFieldAtoms,
@@ -296,7 +302,7 @@ test('SpatialFieldArena: O(active) equilibrium sleep wakes ONLY localized impuls
   assert.equal(arena.activeCount, 0);
 });
 
-test('Shader Uniform Contract: every uniform referenced by KryxRenderer v0.4 exists in GLSL source', () => {
+test('Shader Uniform Contract: every uniform referenced by KryxRenderer v0.5 exists in GLSL source', () => {
   const contracts = [
     {
       name: 'RADIANCE_CACHE_FRAG',
@@ -311,13 +317,14 @@ test('Shader Uniform Contract: every uniform referenced by KryxRenderer v0.4 exi
     {
       name: 'SHADOW_VERT',
       src: SHADOW_VERT,
-      uniforms: ['uLightViewProj', 'uDrawMode', 'uRingAngle', 'uTime'],
+      uniforms: ['uLightViewProj', 'uDrawMode', 'uRingAngle', 'uTime', 'uPlayerTransform', 'uPlayerAnim'],
     },
     {
       name: 'ATOM_PROGRAM',
       src: ATOM_VERT + '\n' + ATOM_FRAG,
       uniforms: [
         'uViewProj', 'uLightViewProj', 'uDrawMode', 'uRingAngle', 'uTime',
+        'uPlayerTransform', 'uPlayerAnim', 'uPlayerLight',
         'uMatAlbedo', 'uMatRelief', 'uRadianceIrrad', 'uRadianceDir', 'uShadowMap', 'uEnvCube',
         'uCamPos', 'uViewport', 'uSun', 'uAtmo', 'uWaterRing', 'uModeParams',
       ],
@@ -326,7 +333,7 @@ test('Shader Uniform Contract: every uniform referenced by KryxRenderer v0.4 exi
       name: 'WATER_PROGRAM',
       src: WATER_VERT + '\n' + WATER_FRAG,
       uniforms: [
-        'uViewProj', 'uTime', 'uBreeze', 'uLightViewProj',
+        'uViewProj', 'uTime', 'uBreeze', 'uLightViewProj', 'uPlayerLight',
         'uMatAlbedo', 'uMatRelief', 'uEnvCube', 'uRadianceIrrad', 'uRadianceDir', 'uShadowMap',
         'uCamPos', 'uViewport', 'uSun', 'uAtmo', 'uWaterRing', 'uModeParams',
         'uScissorNorm', 'uScissorFlag', 'uWaveCount', 'uWaveA', 'uWaveB',
@@ -335,7 +342,10 @@ test('Shader Uniform Contract: every uniform referenced by KryxRenderer v0.4 exi
     {
       name: 'SKY_FRAG',
       src: SKY_FRAG,
-      uniforms: ['uCamForward', 'uCamRight', 'uCamUp', 'uViewport', 'uSun', 'uAtmo', 'uSkyMode'],
+      uniforms: [
+        'uShadowMap', 'uLightViewProj', 'uCamPos',
+        'uCamForward', 'uCamRight', 'uCamUp', 'uViewport', 'uSun', 'uAtmo', 'uSkyMode',
+      ],
     },
     {
       name: 'MOTE_PROGRAM',
@@ -352,9 +362,153 @@ test('Shader Uniform Contract: every uniform referenced by KryxRenderer v0.4 exi
   }
 });
 
-test('KryxRenderer v0.4 Zero-Flush Single-Pass Lifecycle: Material Forge, 1 Pass/Frame, Custom World & 0-Draw Cold Sleep', async () => {
+test('v0.5 MeshBuilder Primitives & Wavefront .OBJ Loader produce watertight valid geometry', () => {
+  const b = new MeshBuilder();
+  b.addSphere(0, 1.5, 0, 0.5, 14, 10, MATERIAL_IDS.BRONZE_GOLD);
+  b.addCylinder(2.0, 0.5, 0, 0.25, 0.35, 1.0, 12, MATERIAL_IDS.BASALT);
+  b.addCone(-2.0, 0.6, 0, 0.4, 1.2, 12, MATERIAL_IDS.TRAVERTINE);
+  b.addStairs(0, 0, 3.0, 2.0, 1.0, 2.0, 5, MATERIAL_IDS.TRAVERTINE);
+  b.translate(0.5, 0.0, -0.5);
+  const primMesh = b.finish();
+  assertManifoldValid('v05Primitives', primMesh);
+
+  // Quad + triangle Wavefront .obj with auto-centering & grounding
+  const sampleObj = `
+    # Simple 1x1x1 cube exported from Blender
+    v -0.5 2.0 -0.5
+    v  0.5 2.0 -0.5
+    v  0.5 3.0 -0.5
+    v -0.5 3.0 -0.5
+    v -0.5 2.0  0.5
+    v  0.5 2.0  0.5
+    v  0.5 3.0  0.5
+    v -0.5 3.0  0.5
+    f 1 4 3 2
+    f 5 6 7 8
+    f 1 2 6 5
+    f 3 4 8 7
+    f 2 3 7 6
+    f 1 5 8 4
+  `;
+  const objMesh = parseOBJ(sampleObj, { scale: 2.0, centerBottom: true, materialId: MATERIAL_IDS.TRAVERTINE });
+  assert.equal(objMesh.indexCount, 36, 'Cube OBJ must triangulate to 12 triangles (36 indices)');
+  assertManifoldValid('parsedOBJ', objMesh, false);
+  // Check bottom vertex was grounded cleanly to y = 0
+  let minY = Infinity;
+  for (let i = 0; i < objMesh.vertexCount; i++) {
+    minY = Math.min(minY, objMesh.vertices[i * VERTEX_FLOATS + 1]);
+  }
+  assert.ok(Math.abs(minY) < 1e-4, `centerBottom must ground minY to 0, got ${minY}`);
+});
+
+test('v0.5 Playable Character (KryxPlayer): watertight manifold, collision, jump, water ripples & pulse', () => {
+  const playerMesh = buildPlayerGeometry();
+  assertManifoldValid('playerManifold', playerMesh);
+
+  // Verify limb partIds exist at vertex slot 10 (aMeta.z): torso=10, head=11, arms=12/13, legs=14/15, crystal=16
+  const seenParts = new Set();
+  for (let i = 0; i < playerMesh.vertexCount; i++) {
+    seenParts.add(Math.round(playerMesh.vertices[i * VERTEX_FLOATS + 10]));
+  }
+  for (const id of [10, 11, 12, 13, 14, 15, 16]) {
+    assert.ok(seenParts.has(id), `Player geometry missing articulated partId=${id}`);
+  }
+
+  const compiled = compileSceneFieldAtoms();
+  const dna = new SceneDNA();
+  const eq = new EquilibriumEngine(dna);
+  const cam = new CameraReader(CAMERA_PRESETS[0]);
+  cam.updateMatrices(1280, 720, true);
+
+  let jumpedCb = false;
+  let pulseCb = false;
+  const player = new KryxPlayer({
+    enabled: true,
+    spawn: [0, 0.16, 4.55],
+    onJump: () => { jumpedCb = true; },
+    onPulse: () => { pulseCb = true; },
+  });
+
+  // Walk forward onto the stepping-stone causeway toward the Sanctuary Monolith (-Z)
+  const startZ = player.position[2];
+  for (let i = 0; i < 30; i++) {
+    player.step(1 / 60, { moveX: 0, moveY: 1, sprint: true, jump: false }, cam, compiled.collider, eq);
+    cam.step(1 / 60, 1280, 720);
+  }
+  assert.ok(player.position[2] < startZ - 0.5, `Player must move forward relative to camera yaw (startZ=${startZ}, endZ=${player.position[2]})`);
+  assert.ok(Number.isFinite(player.uniformTransform[0]) && Number.isFinite(player.uniformAnim[1]));
+
+  // Jump test with gravity & Sanctuary floor landing
+  player.step(1 / 60, { moveX: 0, moveY: 0, jump: true }, cam, compiled.collider, eq);
+  assert.equal(jumpedCb, true, 'Grounded player must jump cleanly');
+  assert.equal(player.grounded, false);
+  for (let i = 0; i < 90; i++) {
+    player.step(1 / 60, { moveX: 0, moveY: 0, jump: false }, cam, compiled.collider, eq);
+  }
+  assert.equal(player.grounded, true, 'Player must land cleanly back on sanctuary ground');
+
+  // Staff wave pulse emits shockwaves + boosts dynamic staff light
+  player.triggerPulse(eq);
+  assert.equal(pulseCb, true);
+  assert.ok(eq.activeWaves > 0, 'Staff wave pulse must spawn causal water waves');
+  assert.ok(player.staffLight[3] > 2.0, 'Staff pulse must boost dynamic light intensity');
+
+  // Third-person follow camera stays safely above water & tracks character
+  cam.step(1 / 60, 1280, 720);
+  assert.ok(cam.position[1] >= 0.4, 'Player follow camera must stay cleanly above water');
+});
+
+test('v0.5 Game SDK: InputManager, KryxGame Triggers, Collectibles & Analytical Raycaster', () => {
+  const input = new InputManager();
+  input.setVirtualStick(1.0, 1.0); // diagonal > length 1 -> must clamp to unit circle
+  input.setVirtualButton('jump', true);
+  const s1 = input.poll();
+  assert.ok(Math.hypot(s1.moveX, s1.moveY) <= 1.0001, 'Virtual stick diagonal must normalize to unit length');
+  assert.equal(s1.jump, true);
+  const s2 = input.poll();
+  assert.equal(s1, s2, 'InputManager.poll() must reuse pre-allocated state object (0 GC)');
+
+  const player = new KryxPlayer({ enabled: true, spawn: [0, 0.16, 4.0] });
+  let spawnedWaves = 0;
+  let dynamicCount = 0;
+
+  const mockEngine = {
+    player,
+    renderer: { setDynamicInstances: (_buf, count) => { dynamicCount = count; } },
+    spawnWave: () => { spawnedWaves++; },
+    audio: { playRelicPickup: () => {} },
+    wake: () => {},
+  };
+
+  const game = new KryxGame(mockEngine, { autoAttach: false });
+  let triggerEntered = false;
+  let questFinished = false;
+
+  game.addTrigger({ id: 'zone1', x: 0, y: 0.7, z: 4.0, radius: 1.5, onEnter: () => { triggerEntered = true; } });
+  game.addCollectible({ id: 'r1', x: 0, y: 0.7, z: 4.0, points: 250 });
+  game.addBoxCollider({ id: 'crate', minX: -1, minY: 0, minZ: -6, maxX: 1, maxY: 2, maxZ: -4, tag: 'prop' });
+  game.events.on('quest:complete', () => { questFinished = true; });
+
+  assert.equal(dynamicCount, 1);
+
+  // Raycast hits the crate cleanly
+  const hit = game.raycast([0, 1, 0], [0, 0, -1], 50);
+  assert.ok(hit !== null && hit.id === 'crate' && Math.abs(hit.t - 4.0) < 1e-4);
+
+  // Step picks up collectible & fires trigger
+  game.step(1 / 60, input.poll(), mockEngine);
+  assert.equal(triggerEntered, true);
+  assert.equal(questFinished, true);
+  assert.equal(game.score, 250);
+  assert.equal(game.remainingCollectibles, 0);
+  assert.equal(spawnedWaves, 1);
+  assert.equal(dynamicCount, 0);
+});
+
+test('KryxRenderer v0.5 Zero-Flush Single-Pass Lifecycle: 1536² Shadow, Player Draw, Dynamic Relics & 0-Draw Cold Sleep', async () => {
   const { KryxRenderer } = await import('../src/gpu/renderer.js');
 
+  assert.equal(SHADOW_MAP_SIZE, 1536, 'v0.5 Shadow field must be 1536x1536 for razor-sharp contact shadows');
   let fboBinds = [];
   let blitCalls = 0;
 
@@ -369,13 +523,13 @@ test('KryxRenderer v0.4 Zero-Flush Single-Pass Lifecycle: Material Forge, 1 Pass
     TEXTURE_COMPARE_MODE: 24, COMPARE_REF_TO_TEXTURE: 25, TEXTURE_COMPARE_FUNC: 26, LEQUAL: 27, LESS: 28,
     FRAMEBUFFER: 29, RENDERBUFFER: 32,
     COLOR_ATTACHMENT0: 33, COLOR_ATTACHMENT1: 34, DEPTH_ATTACHMENT: 35, NONE: 36,
-    FRAMEBUFFER_COMPLETE: 37, ARRAY_BUFFER: 38, ELEMENT_ARRAY_BUFFER: 39, STATIC_DRAW: 40,
+    FRAMEBUFFER_COMPLETE: 37, ARRAY_BUFFER: 38, ELEMENT_ARRAY_BUFFER: 39, STATIC_DRAW: 40, DYNAMIC_DRAW: 49,
     FLOAT: 41, TRIANGLES: 42, DEPTH_TEST: 43, CULL_FACE: 44, BACK: 45, BLEND: 46, ONE: 47,
     SCISSOR_TEST: 48, DEPTH_BUFFER_BIT: 50, COLOR_BUFFER_BIT: 51,
     TEXTURE0: 100, TEXTURE1: 101, TEXTURE2: 102, TEXTURE3: 103, TEXTURE4: 104, TEXTURE5: 105,
     RENDERER: 200,
     getExtension: (n) => (n === 'EXT_color_buffer_float' ? {} : null),
-    getParameter: (p) => (p === 200 ? 'MockGL2-SinglePass' : 0),
+    getParameter: (p) => (p === 200 ? 'MockGL2-SinglePass-v05' : 0),
     getShaderParameter: () => true,
     getProgramParameter: () => true,
     checkFramebufferStatus: () => 37,
@@ -412,25 +566,27 @@ test('KryxRenderer v0.4 Zero-Flush Single-Pass Lifecycle: Material Forge, 1 Pass
   const cam = new CameraReader(CAMERA_PRESETS[0]);
   const eq = new EquilibriumEngine(dna);
   const rad = new WorldRadianceCache(dna);
+  const player = new KryxPlayer({ enabled: true });
 
   // Startup frame bakes GI + Shadow + Reflection Cubemap + Direct-to-Screen pass
   cam.isMoving = true;
   eq.step(1 / 60, cam, renderer.renderW, renderer.renderH, rad.isDirty);
-  const dInit = renderer.render({ sceneDNA: dna, camera: cam, equilibrium: eq, radianceCache: rad });
+  const dInit = renderer.render({ sceneDNA: dna, camera: cam, equilibrium: eq, radianceCache: rad, player });
   assert.ok(dInit > 0);
   assert.equal(renderer._shadowBakeCount, 1);
   assert.equal(renderer._envBakeCount, 1);
 
-  // Active Camera Flight: STRICTLY 1 Direct-to-Screen pass (0 intermediate FBO binds, 0 blits, 0 rebuilds!)
+  // Active Camera Flight with Player & Dynamic Relics: STRICTLY 1 Direct-to-Screen pass!
+  renderer.setDynamicInstances(new Float32Array([0, 1, 4, 0.7, 0, 0, 0, 1]), 1);
   fboBinds = [];
   blitCalls = 0;
   cam.orbit(0.05, 0.01);
   cam.step(1 / 60, renderer.renderW, renderer.renderH);
   eq.step(1 / 60, cam, renderer.renderW, renderer.renderH, rad.isDirty);
-  const flightDraws = renderer.render({ sceneDNA: dna, camera: cam, equilibrium: eq, radianceCache: rad });
+  const flightDraws = renderer.render({ sceneDNA: dna, camera: cam, equilibrium: eq, radianceCache: rad, player });
   assert.equal(blitCalls, 0, 'Zero-Flush Single-Pass must NEVER call blitFramebuffer!');
   assert.deepEqual(fboBinds, [null], 'Active camera flight must bind ONLY the default screen framebuffer (1 pass!)');
-  assert.ok(flightDraws <= 10, `Expected <=10 draws in single pass, got ${flightDraws}`);
+  assert.ok(flightDraws <= 12, `Expected <=12 draws in single pass (incl. player+relics), got ${flightDraws}`);
   assert.equal(renderer._shadowBakeCount, 1, 'Shadow field must stay frozen on camera move');
   assert.equal(renderer._envBakeCount, 1, 'Reflection cubemap must stay frozen on camera move');
   assert.equal(rad.isDirty, false, 'Radiance cache must stay frozen on camera move');
@@ -442,7 +598,7 @@ test('KryxRenderer v0.4 Zero-Flush Single-Pass Lifecycle: Material Forge, 1 Pass
   for (let i = 0; i < 5; i++) {
     fboBinds = [];
     eq.step(1 / 60, cam, renderer.renderW, renderer.renderH, rad.isDirty);
-    sleepDraws = renderer.render({ sceneDNA: dna, camera: cam, equilibrium: eq, radianceCache: rad });
+    sleepDraws = renderer.render({ sceneDNA: dna, camera: cam, equilibrium: eq, radianceCache: rad, player });
   }
   assert.equal(eq.state, ENGINE_STATES.COLD_SLEEP);
   assert.equal(sleepDraws, 0, 'COLD_SLEEP must execute 0 WebGL draw calls');

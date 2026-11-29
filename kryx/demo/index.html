@@ -2,16 +2,49 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
-  <title>KRYX — Continuum Field 3D Engine</title>
-  <meta name="description" content="KRYX — сверхбыстрый и холодный 3D-движок: разделённый Мир и Камера-Читатель, постоянный 3D-кэш света, масштабная ренормализация, волновая физика без частиц и 0% нагрузки в покое." />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <title>KRYX v0.5 — Photoreal 3D Engine & Mobile Game SDK</title>
+  <meta name="description" content="KRYX v0.5 — сверхбыстрый фотореалистичный 3D-движок с игровым персонажем под телефон, объёмными лучами, живой водой и JS/TS/HTML Game SDK." />
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <canvas id="kryx-canvas" aria-label="KRYX 3D Continuum Viewport"></canvas>
+  <canvas id="kryx-canvas" aria-label="KRYX v0.5 3D Viewport"></canvas>
 
   <button id="btn-show-hud" class="panel hud-restore" type="button">Показать HUD (H)</button>
+
+  <!-- Mobile & Desktop Playable Character Controls Overlay (active in Player Mode) -->
+  <div id="game-overlay" class="game-overlay" aria-label="Управление персонажем">
+    <div id="quest-pill" class="panel quest-pill">
+      <span class="quest-icon">◆</span>
+      <span id="quest-text">Руны Святилища: 0 / 6</span>
+      <span id="quest-score" class="quest-score">0 очк.</span>
+      <button id="btn-reset-quest" class="quest-mini-btn" type="button" title="Сбросить руны">↻</button>
+    </div>
+
+    <div id="quest-toast" class="panel quest-toast"></div>
+
+    <!-- Bottom-Left Virtual Thumbstick (Multi-Touch Safe) -->
+    <div id="touch-stick-zone" class="touch-stick-zone" aria-label="Джойстик движения">
+      <div class="stick-base">
+        <div class="stick-ring"></div>
+        <div id="stick-knob" class="stick-knob"></div>
+      </div>
+    </div>
+
+    <!-- Bottom-Right Ergonomic Action Buttons (Thumb Arc) -->
+    <div class="touch-actions" aria-label="Кнопки действий">
+      <button id="btn-act-sprint" class="touch-btn small" type="button" aria-label="Бег">
+        <span>⚡</span><small>Бег</small>
+      </button>
+      <button id="btn-act-pulse" class="touch-btn accent" type="button" aria-label="Волна посоха">
+        <span>✦</span><small>Импульс</small>
+      </button>
+      <button id="btn-act-jump" class="touch-btn primary" type="button" aria-label="Прыжок">
+        <span>▲</span><small>Прыжок</small>
+      </button>
+    </div>
+  </div>
 
   <div id="hud" class="hud">
     <!-- Top-Left Live Telemetry -->
@@ -19,7 +52,7 @@
       <div class="brand-row">
         <div class="brand-mark">
           <span class="brand-name">KRYX</span>
-          <span class="brand-tag">v0.4</span>
+          <span class="brand-tag">v0.5</span>
         </div>
         <div id="state-pill" class="state-pill">
           <span class="state-dot"></span>
@@ -70,6 +103,14 @@
 
       <div class="inspector-body">
         <div>
+          <div class="section-label">Игровой режим и звук</div>
+          <div class="toggle-grid">
+            <button id="tg-player" class="chip-btn" type="button">▶ Игрок (P)</button>
+            <button id="tg-audio" class="chip-btn" type="button">🔇 Звук</button>
+          </div>
+        </div>
+
+        <div>
           <div class="section-label">Качество и холодный режим</div>
           <div class="segmented" id="quality-group">
             <button class="seg-btn" data-quality="0" type="button">Eco Cold</button>
@@ -117,8 +158,10 @@
     </aside>
 
     <!-- Bottom Floating Dock -->
-    <div class="bottom-dock">
+    <div id="bottom-dock" class="bottom-dock">
       <div class="panel dock-row">
+        <button id="btn-play-mode" class="dock-btn play" type="button">▶ Играть (Пилигрим)</button>
+        <span class="dock-divider"></span>
         <div id="preset-buttons" style="display:contents"></div>
         <span class="dock-divider"></span>
         <div id="viz-buttons" style="display:contents"></div>
@@ -127,8 +170,8 @@
         <button id="btn-sleep" class="dock-btn cryo" type="button">В сон (0%)</button>
         <button id="btn-hide-hud" class="dock-btn" type="button">HUD (H)</button>
       </div>
-      <div class="hint-strip">
-        Клик по воде — волновой пакет · Тащить — камера · Колесо — зум · Правый клик — сдвиг · 1–5 — ракурсы
+      <div id="hint-strip" class="hint-strip">
+        ▶ Играть (P): WASD / Джойстик · Пробел — прыжок · E — импульс посоха · Свайп — камера · 1–5 — ракурсы
       </div>
     </div>
   </div>

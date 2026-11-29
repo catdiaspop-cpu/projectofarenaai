@@ -1,34 +1,63 @@
-# KRYX v0.4 — Invariant Field Single-Pass 3D Engine
+# KRYX v0.5 — Photoreal Zero-Flush Single-Pass 3D Engine & JS/TS/HTML Game SDK
 
-**Zero-dependency WebGL2 procedural 3D engine & library** (0 `.glb`/`.obj`, 0 PNGs, 524-byte `SceneDNA`, 0% GPU `COLD_SLEEP`).
+**Zero-dependency WebGL2 photorealistic 3D engine & game SDK** (0 `.glb`, 0 `.png`, 0 `.mp3`, 524-byte `SceneDNA`, native mobile playable character, 1 single direct-to-screen Hardware-MSAA pass, 0% GPU `COLD_SLEEP`).
 
-## Core Paradigm: Invariant Field Single-Pass
+## What's New in KRYX v0.5
 
-Every frame evaluates one clean separation:
+1. **Photoreal Micro-Detail & Atmospheric Lighting (Still 1 Direct-to-Screen Pass!)**:
+   - **Dual-Scale RNM Micro-Detail**: blends `512×512` geological macro reliefs with a `4.2×` high-frequency Reoriented Normal Map micro-tap (~`2150px` equivalent close-up pore/grain sharpness, `0` extra VRAM).
+   - **World-Space Weathering**: rain-drip streaks, shoreline salt-spray rims, crevice moss growth, and bright chipped stone corners.
+   - **Single-Pass Volumetric Arch Sun-Shafts**: 4-tap shadow-map raymarch + Henyey-Greenstein Mie phase directly inside solid, water, and sky shaders (`0` extra FBOs).
+   - **Live Dynamic Local Lights**: 4 flickering bronze Sentinel Fire-Braziers + the Pilgrim's glowing Runic Lantern Staff illuminate basalt, travertine, and water reflections in real time.
+   - **Upgraded `1536×1536` Hardware Shadow Field**: 9-tap rotated Vogel-disk PCF (`1.7 cm/texel`).
+   - **5-Octave Sea Glitter + Chromatic RGB Wave-Field Hessian Caustics**.
+2. **Playable 3D Character & Mobile Touch Controls (`KryxPlayer` + `InputManager`)**:
+   - Procedural GPU-articulated **Sanctuary Pilgrim** (`drawMode=5`, zero `.glb`) with walking/sprinting/jumping, 0.12 s coyote time, exact Sanctuary terrain/stairs/pillar collision, wading water ripples, and glowing Runic Staff wave pulses.
+   - Multi-touch isolated **Virtual Thumbstick**, right-side swipe camera look, pinch zoom, thumb-arc **Jump / Pulse / Sprint** buttons, desktop `WASD`+`Space`+`E`, and **HTML5 Gamepad API**.
+3. **Full JS / TypeScript / HTML Game SDK (`src/sdk/` + `types/index.d.ts`)**:
+   - **`KryxGame` & `EventBus`**: gameplay update hooks, spatial triggers, zero-alloc GPU-instanced collectibles, AABB box colliders, and analytical raycasting.
+   - **`<kryx-viewport>`, `<kryx-box>`, `<kryx-boulder>`, `<kryx-relic>`**: declarative HTML Web Components.
+   - **`parseOBJ`**: zero-dependency Wavefront `.obj` loader into `MeshBuilder`.
+   - **`ProceduralAudio`**: zero-asset Web Audio footsteps, splashes, jumps, staff pulse chimes & relic sparkles.
+   - **Expanded `MeshBuilder`**: `addSphere`, `addCylinder`, `addCone`, `addStairs`, `translate`, `addBeveledBox`, `addLathe`, `addBoulder`, `addTerrain`.
 
-$$L(x, \omega, t) = \underbrace{\text{Invariant Fields}}_{\text{synthesized once}} + \underbrace{\text{Live Analytical Dynamics}}_{\text{1 direct-to-screen Hardware-MSAA pass}}$$
+## Quick Start 1 — Declarative HTML (`<kryx-viewport>`)
 
-1. **Zero-Flush Single-Pass Direct-to-Screen**: Collapses traditional multi-FBO deferred/HDR/Bloom/Mirror/Blit pipelines into **1 single render pass directly to the default screen framebuffer with native Hardware MSAA** (`antialias: true, preserveDrawingBuffer: false`, 0 intermediate per-frame FBO flushes, ~9 draw calls/frame).
-2. **Startup GPU Geological Material Forge** (`src/shaders/material-forge.glsl.js`): Synthesizes 6 seamless periodic `512×512` PBR materials (volcanic basalt, carved ashlar travertine, engraved bronze-gold, submerged flagstones, tectonic cliff, Nordic moss) into two hardware-mipmapped + `16×` anisotropic `TEXTURE_2D_ARRAY` targets in ~20 ms.
-3. **Analytical Micro-Horizon Self-Shadowing + 3-Step Steep Parallax + Baked Contact AO**: Real-time directional micro-shadows across mortar seams, Voronoi basalt cracks, and pores paired with pre-baked geometric neighbor Contact AO (`0.00 ms` AO cost).
-4. **Single-Pass Analytical Water + Exact Wave-Field Hessian Caustics**: Evaluates exact analytical height, gradient, and 2×2 Hessian of dispersive causal wave-vortex packets to render exact optical Jacobian caustics $C = 1 / |\det(I + k \cdot \mathbf{H}(h))|$ directly on the analytical pool floor, paired with a startup `512²×6` HDR-codec parallax-corrected Reflection Cubemap (`0` `opaqueFbo` / `0` `blitFramebuffer`).
-5. **Two-Lobe Optical GGX + Inline AgX**: Physical primary specular + wide optical scatter tail and inline AgX filmic tonemapping eliminate Bloom/HDR/Composite FBOs completely.
-6. **True Event-Time `COLD_SLEEP`**: Suspends `requestAnimationFrame` (`0` draw calls, `0%` CPU/GPU) when camera and wave fields reach equilibrium.
+```html
+<script type="module">
+  import { registerKryxElements } from './src/index.js';
+  registerKryxElements();
+</script>
 
-## Quick Start (Library API)
+<kryx-viewport quality="balanced" player="true" sun-elevation="12" style="width:100vw;height:100vh">
+  <kryx-box x="0" y="0.6" z="-6" hx="1.0" hy="0.6" hz="0.8" material="travertine"></kryx-box>
+  <kryx-boulder x="3.5" y="0.2" z="4.5" radius="0.8" material="basalt"></kryx-boulder>
+  <kryx-relic id="rune-1" x="0" y="0.9" z="5.4" points="100"></kryx-relic>
+</kryx-viewport>
+```
 
-```js
-import { KryxEngine, KryxWorld, MeshBuilder, MATERIAL_IDS } from './src/index.js';
+## Quick Start 2 — JavaScript / TypeScript Game SDK (`types/index.d.ts`)
 
-const engine = new KryxEngine(document.querySelector('canvas'), { quality: 'balanced' });
+```ts
+import { KryxEngine, KryxGame, KryxWorld, parseOBJ, MATERIAL_IDS } from 'kryx-engine';
 
-// Optional: build custom procedural geometry & instanced scenes
-const world = new KryxWorld({ includeSanctuary: true, maxEntities: 10000 })
-  .setSun(14, -145)
-  .addBox({ x: 0, y: 1.5, z: -5, hx: 0.8, hy: 1.5, hz: 0.8, material: MATERIAL_IDS.TRAVERTINE })
-  .addBoulder({ x: 3.5, y: 0.2, z: 4.5, radius: 0.9, material: MATERIAL_IDS.BASALT });
+const engine = new KryxEngine(document.querySelector('canvas')!, {
+  quality: 'balanced',
+  playerMode: true,
+});
 
-engine.loadWorld(world);
+const game = new KryxGame(engine);
+game.addCollectible({ id: 'relic-1', x: 0, y: 0.8, z: 5.4, points: 100 });
+game.addTrigger({
+  id: 'arch-gate', x: 0, y: 1.0, z: 0, radius: 1.8,
+  onEnter: () => engine.spawnWave(0, 2.2, 0.5),
+});
+game.events.on('collectible:pickup', ({ score }) => console.log('Score:', score));
+
+// Optional: load a Blender .obj model or build procedural geometry
+// const statue = parseOBJ(objText, { scale: 1.2, centerBottom: true, materialId: MATERIAL_IDS.TRAVERTINE });
+// engine.loadWorld(new KryxWorld({ includeSanctuary: true }).addMesh(statue));
+
 engine.start();
 ```
 
@@ -36,8 +65,8 @@ engine.start();
 
 ```bash
 cd kryx
-npm test      # 24 unit, geometry, Khronos glslang GLSL ES 3.00 & mock-WebGL2 single-pass tests
+npm test      # 27 unit, geometry, player, SDK, Khronos glslang GLSL ES 3.00 & mock-WebGL2 single-pass tests
 npm run bench # Memory, DNA->GPU compiler, zero-alloc & SoA 100k entity benchmarks
-npm run build # Builds static bundle to kryx/dist/
-npm start     # Starts local preview on http://localhost:4173
+npm run build # Builds static bundle + TypeScript types to kryx/dist/
+npm run dev   # Starts local preview on http://0.0.0.0:4173
 ```
