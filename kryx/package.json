@@ -1,0 +1,21 @@
+{
+  "name": "kryx-engine",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "KRYX — Continuum Field 3D Rendering & Causal Logic Engine",
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "scripts": {
+    "dev": "node tools/server.mjs",
+    "build": "node tools/build.mjs",
+    "test": "node --test tests/unit.test.mjs tests/glsl.test.mjs",
+    "bench": "node --expose-gc tests/benchmark.mjs",
+    "test:all": "node --test tests/unit.test.mjs tests/glsl.test.mjs && node --expose-gc tests/benchmark.mjs"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "glslang-wasm": "^1.1.1"
+  }
+}

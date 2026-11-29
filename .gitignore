@@ -3,3 +3,4 @@ node_modules/
 *.log
 # собранный сайт
 /game/dist/
+/kryx/dist/

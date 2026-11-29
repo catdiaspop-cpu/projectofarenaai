@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>KRYX — Continuum Field 3D Engine</title>
+  <meta name="description" content="KRYX — сверхбыстрый и холодный 3D-движок: разделённый Мир и Камера-Читатель, постоянный 3D-кэш света, масштабная ренормализация, волновая физика без частиц и 0% нагрузки в покое." />
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <canvas id="kryx-canvas" aria-label="KRYX 3D Continuum Viewport"></canvas>
+
+  <button id="btn-show-hud" class="panel hud-restore" type="button">Показать HUD (H)</button>
+
+  <div id="hud" class="hud">
+    <!-- Top-Left Live Telemetry -->
+    <section class="panel telemetry-card" aria-label="Телеметрия KRYX">
+      <div class="brand-row">
+        <div class="brand-mark">
+          <span class="brand-name">KRYX</span>
+          <span class="brand-tag">v0.1</span>
+        </div>
+        <div id="state-pill" class="state-pill">
+          <span class="state-dot"></span>
+          <span id="state-label">INIT</span>
+        </div>
+      </div>
+
+      <div class="metrics-grid">
+        <div class="metric">
+          <span class="metric-label">Кадр / FPS</span>
+          <span id="m-fps" class="metric-val">--</span>
+        </div>
+        <div class="metric">
+          <span class="metric-label">Draws / сек</span>
+          <span id="m-draws" class="metric-val cryo">0</span>
+        </div>
+        <div class="metric">
+          <span class="metric-label">Сэконом. лучи</span>
+          <span id="m-saved" class="metric-val good">0%</span>
+        </div>
+        <div class="metric">
+          <span class="metric-label">GI Кэш мира</span>
+          <span id="m-cache" class="metric-val good">100%</span>
+        </div>
+        <div class="metric">
+          <span class="metric-label">VRAM / GPU</span>
+          <span id="m-vram" class="metric-val">--</span>
+        </div>
+        <div class="metric">
+          <span class="metric-label">ДНК Сцены</span>
+          <span id="m-dna" class="metric-val warm">524 B</span>
+        </div>
+      </div>
+
+      <div class="energy-bar-wrap">
+        <span>Δ-Энергия</span>
+        <div class="energy-track"><div id="m-energy-fill" class="energy-fill"></div></div>
+        <span id="m-waves">0 волн</span>
+      </div>
+    </section>
+
+    <!-- Top-Right Collapsible Studio Inspector -->
+    <aside id="inspector" class="panel inspector-wrap">
+      <div id="inspector-header" class="inspector-header">
+        <span class="inspector-title">Лаборатория KRYX</span>
+        <button id="inspector-toggle" class="inspector-toggle" type="button">Свернуть</button>
+      </div>
+
+      <div class="inspector-body">
+        <div>
+          <div class="section-label">Качество и холодный режим</div>
+          <div class="segmented" id="quality-group">
+            <button class="seg-btn" data-quality="0" type="button">Eco Cold</button>
+            <button class="seg-btn active" data-quality="1" type="button">Balanced</button>
+            <button class="seg-btn" data-quality="2" type="button">Ultra</button>
+          </div>
+        </div>
+
+        <div>
+          <div class="section-label">Атмосфера (ΔL → Кэш Света)</div>
+          <div class="control-row">
+            <div class="control-meta"><span>Высота солнца</span><span id="val-sun-el">11.5°</span></div>
+            <input id="sl-sun-el" type="range" min="-4" max="68" step="0.5" value="11.5" />
+          </div>
+          <div class="control-row">
+            <div class="control-meta"><span>Азимут солнца</span><span id="val-sun-az">-152°</span></div>
+            <input id="sl-sun-az" type="range" min="-180" max="180" step="1" value="-152" />
+          </div>
+          <div class="control-row">
+            <div class="control-meta"><span>Туман и лучи</span><span id="val-mist">0.008</span></div>
+            <input id="sl-mist" type="range" min="0" max="0.032" step="0.0005" value="0.0075" />
+          </div>
+          <div class="control-row">
+            <div class="control-meta"><span>Экспозиция (AgX)</span><span id="val-exp">1.18</span></div>
+            <input id="sl-exp" type="range" min="0.55" max="1.95" step="0.02" value="1.18" />
+          </div>
+        </div>
+
+        <div>
+          <div class="section-label">Механизмы ядра</div>
+          <div class="toggle-grid">
+            <button id="tg-reproj" class="chip-btn active" type="button">Репроекция</button>
+            <button id="tg-orbit" class="chip-btn" type="button">Авто-облёт</button>
+            <button id="tg-rain" class="chip-btn" type="button">Дождь (волны)</button>
+            <button id="tg-ring" class="chip-btn" type="button">Кольцо ↻</button>
+          </div>
+        </div>
+
+        <div>
+          <div class="section-label">Живой бенчмарк GPU и памяти</div>
+          <button id="btn-bench" class="action-btn" type="button">Запустить тест GPU и памяти</button>
+          <div id="bench-results" class="bench-results"></div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Bottom Floating Dock -->
+    <div class="bottom-dock">
+      <div class="panel dock-row">
+        <div id="preset-buttons" style="display:contents"></div>
+        <span class="dock-divider"></span>
+        <div id="viz-buttons" style="display:contents"></div>
+        <span class="dock-divider"></span>
+        <button id="btn-drop-stone" class="dock-btn warm" type="button">Волна</button>
+        <button id="btn-sleep" class="dock-btn cryo" type="button">В сон (0%)</button>
+        <button id="btn-hide-hud" class="dock-btn" type="button">HUD (H)</button>
+      </div>
+      <div class="hint-strip">
+        Клик по воде — волновой пакет · Тащить — камера · Колесо — зум · Правый клик — сдвиг · 1–5 — ракурсы
+      </div>
+    </div>
+  </div>
+
+  <div id="fallback-error" class="fallback-error">
+    <div class="panel fallback-card">
+      <h2 style="margin-bottom:10px;color:#47e6ff;">WebGL2 недоступен</h2>
+      <p id="fallback-msg" style="color:rgba(234,243,251,0.75);font-size:13px;"></p>
+    </div>
+  </div>
+
+  <script type="module" src="./main.js"></script>
+</body>
+</html>
