@@ -1,14 +1,14 @@
-// KRYX v0.4 — Zero-Flush Invariant-Field Single-Pass WebGL2 Renderer
+// KRYX v0.5 — Photoreal Zero-Flush Invariant-Field Single-Pass WebGL2 Renderer
 // Architecture:
 //   - Startup Invariant Synthesis (runs ONCE):
 //       1. Geological Material Forge: 2 x (512x512x6 RGBA8) mipmapped + 16x AF TEXTURE_2D_ARRAYs (0 PNGs)
 //       2. Persistent 3D World Radiance Cache: 64x32x64 GI + AO + Shadow Atlas (0 rebuilds on camera move)
-//       3. Frozen 1024x1024 Hardware PCF Shadow Field (DEPTH24, 0 ms on camera move)
+//       3. Crisp 1536x1536 Hardware PCF Shadow Field (DEPTH24, 1.7 cm/texel, 0 ms on camera move)
 //       4. Parallax-Corrected 512x512x6 HDR-codec Reflection Cubemap + Mipmaps (0 ms reflection cost)
 //   - Per-Frame Execution:
 //       1 SINGLE RENDER PASS DIRECTLY TO SCREEN with Native Hardware MSAA (0 intermediate FBO flushes!)
-//       Inline Two-Lobe GGX + Micro-Horizon Self-Shadowing + Wave-Field Hessian Caustics + Inline AgX!
-//   - Cold Equilibrium: 0 draw calls, 0% GPU/CPU when still!
+//       Dual-Scale RNM Detail + Volumetric Arch Sun-Shafts + 4 Braziers + Articulated Player + Dynamic Relics + Inline AgX!
+//   - Cold Equilibrium: 0 draw calls, 0 framebuffer touches, 0% GPU/CPU when still!
 
 import { FULLSCREEN_VERT } from '../shaders/common.glsl.js';
 import { RADIANCE_CACHE_FRAG } from '../shaders/radiance-cache.glsl.js';
@@ -26,7 +26,9 @@ import {
   MOTE_FRAG,
 } from '../shaders/invariant-pass.glsl.js';
 import { compileSceneFieldAtoms } from '../core/field-compiler.js';
-import { VERTEX_STRIDE } from '../core/mesh-builder.js';
+import { buildPlayerGeometry } from '../core/player.js';
+import { MeshBuilder, VERTEX_STRIDE } from '../core/mesh-builder.js';
+import { MATERIAL_IDS } from '../core/arena.js';
 import { ENGINE_STATES } from '../core/equilibrium.js';
 import { RADIANCE_GRID } from '../core/radiance.js';
 import {
@@ -37,11 +39,12 @@ import {
   mat4Multiply,
 } from '../core/math.js';
 
-export const SHADOW_MAP_SIZE = 1024;
+export const SHADOW_MAP_SIZE = 1536;
 const SHADOW_SIZE = SHADOW_MAP_SIZE;
 const MAT_SIZE = 512;
 const MAT_LAYERS = 6;
 const CUBE_SIZE = 512;
+const MAX_DYNAMIC_INSTANCES = 256;
 
 export const QUALITY_PRESETS = Object.freeze([
   {
@@ -77,24 +80,43 @@ export const QUALITY_PRESETS = Object.freeze([
 ]);
 
 export const VIZ_MODES = Object.freeze([
-  { id: 0, key: 'beauty',   short: 'Финал',    name: 'Final Beauty',           label: 'Final Beauty' },
-  { id: 1, key: 'radiance', short: 'GI Кэш',   name: '3D World GI Cache',      label: '3D World GI Cache' },
-  { id: 2, key: 'atoms',    short: 'Атомы',    name: 'Field Atoms & Mesh',     label: 'Field Atoms & Mesh' },
-  { id: 3, key: 'sleep',    short: 'Сон 0%',   name: 'Equilibrium & Scissor',  label: 'Equilibrium & Scissor' },
-  { id: 4, key: 'relief',   short: 'Рельеф',   name: 'Micro-Relief & Hessian', label: 'Micro-Relief & Hessian' },
+  { id: 0, key: 'beauty',   short: 'Финал',  name: 'Final Beauty',           label: 'Final Beauty' },
+  { id: 1, key: 'radiance', short: 'GI Кэш', name: '3D World GI Cache',      label: '3D World GI Cache' },
+  { id: 2, key: 'atoms',    short: 'Атомы',  name: 'Field Atoms & Mesh',     label: 'Field Atoms & Mesh' },
+  { id: 3, key: 'sleep',    short: 'Сон 0%', name: 'Equilibrium & Scissor',  label: 'Equilibrium & Scissor' },
+  { id: 4, key: 'relief',   short: 'Рельеф', name: 'Micro-Relief & Hessian', label: 'Micro-Relief & Hessian' },
 ]);
 
 export const XRAY_MODES = VIZ_MODES;
 
-// Exact OpenGL Specification Table 8.20 Cubemap Face Orientations (lookDir, upVec)
 const CUBE_FACES = [
-  { dir: [ 1,  0,  0], up: [0, -1,  0] }, // +X
-  { dir: [-1,  0,  0], up: [0, -1,  0] }, // -X
-  { dir: [ 0,  1,  0], up: [0,  0,  1] }, // +Y
-  { dir: [ 0, -1,  0], up: [0,  0, -1] }, // -Y
-  { dir: [ 0,  0,  1], up: [0, -1,  0] }, // +Z
-  { dir: [ 0,  0, -1], up: [0, -1,  0] }, // -Z
+  { dir: [ 1,  0,  0], up: [0, -1,  0] },
+  { dir: [-1,  0,  0], up: [0, -1,  0] },
+  { dir: [ 0,  1,  0], up: [0,  0,  1] },
+  { dir: [ 0, -1,  0], up: [0,  0, -1] },
+  { dir: [ 0,  0,  1], up: [0, -1,  0] },
+  { dir: [ 0,  0, -1], up: [0, -1,  0] },
 ];
+
+function resolveQualityPreset(q) {
+  if (typeof q === 'number' && Number.isFinite(q)) {
+    return QUALITY_PRESETS[Math.max(0, Math.min(QUALITY_PRESETS.length - 1, q | 0))];
+  }
+  if (typeof q === 'string') {
+    const found = QUALITY_PRESETS.find((p) => p.id === q);
+    if (found) return found;
+  }
+  if (q && typeof q === 'object' && typeof q.renderScale === 'number') return q;
+  return QUALITY_PRESETS[1];
+}
+
+function buildRelicCrystalTemplate() {
+  const b = new MeshBuilder();
+  // Faceted floating Nordic Rune Crystal (partId = 8.0 -> glowing cyan-gold crystal emission!)
+  b.addCone(0,  0.22, 0, 0.16, 0.42, 6, MATERIAL_IDS.BRONZE_GOLD, { partId: 8.0, baseAO: 1.0, topAO: 1.0 });
+  b.addCylinder(0, -0.16, 0, 0.002, 0.16, 0.34, 6, MATERIAL_IDS.BRONZE_GOLD, { partId: 8.0, baseAO: 1.0, topAO: 1.0 });
+  return b.finish();
+}
 
 function compileShader(gl, type, source, label) {
   const sh = gl.createShader(type);
@@ -133,28 +155,15 @@ function getUniformLocations(gl, prog, names) {
   return out;
 }
 
-function resolveQualityPreset(q) {
-  if (typeof q === 'number' && Number.isFinite(q)) {
-    return QUALITY_PRESETS[Math.max(0, Math.min(QUALITY_PRESETS.length - 1, q | 0))];
-  }
-  if (typeof q === 'string') {
-    const found = QUALITY_PRESETS.find((p) => p.id === q);
-    if (found) return found;
-  }
-  if (q && typeof q === 'object' && typeof q.renderScale === 'number') return q;
-  return QUALITY_PRESETS[1];
-}
-
 export class KryxRenderer {
   constructor(canvas, options = {}) {
     this.canvas = canvas;
     this.qualityPreset = resolveQualityPreset(options.quality ?? 1);
     this.qualityIndex = this.qualityPreset.qualityLevel;
     this.vizMode = 0;
-    this.reprojectionEnabled = true; // Controls Parallax-Corrected Cubemap Water Reflection
+    this.reprojectionEnabled = true; // Controls Parallax Cubemap Water Reflection
     this.renderPassCount = 1;
 
-    // Native Hardware MSAA + Zero Swap-Copy Overhead (preserveDrawingBuffer: false)!
     const gl = canvas.getContext('webgl2', {
       antialias: true,
       alpha: false,
@@ -197,8 +206,9 @@ export class KryxRenderer {
     this._shadowBakeCount = 0;
     this._envBakeCount = 0;
     this._lastRingShadowAngle = -999;
+    this._lastPlayerShadowX = -999;
+    this._lastPlayerShadowZ = -999;
 
-    // Scratch matrices for Frozen Shadow & Reflection Cubemap (0 allocations per frame!)
     this._lightView = mat4Create();
     this._lightProj = mat4Create();
     this._lightViewProj = mat4Create();
@@ -211,11 +221,13 @@ export class KryxRenderer {
     this._cubePos = new Float32Array([0.0, 1.6, 0.0]);
     this._cubeTarget = new Float32Array(3);
     this._cubeUp = new Float32Array(3);
+    this._zeroVec4 = new Float32Array(4);
 
     this._pendingQueries = [];
     this.customMeshes = [];
     this.customInstanced = [];
     this.includeDefaultSanctuary = true;
+    this.dynamicInstanceCount = 0;
 
     this._initPrograms();
     this._initFullScreenVao();
@@ -225,7 +237,6 @@ export class KryxRenderer {
     this._initShadowMapResources();
     this._initEnvCubemapResources();
 
-    // Synthesize all 6 geological materials ONCE on GPU (~18 ms, 0 PNGs!)
     this._forgeGeologicalMaterials();
     this._updateVramAccounting();
   }
@@ -234,28 +245,27 @@ export class KryxRenderer {
     const gl = this.gl;
 
     this.progBake = linkProgram(gl, FULLSCREEN_VERT, RADIANCE_CACHE_FRAG, 'radiance-bake');
-    this.uBake = getUniformLocations(gl, this.progBake, [
-      'uSun', 'uAtmo', 'uWaterRing',
-    ]);
+    this.uBake = getUniformLocations(gl, this.progBake, ['uSun', 'uAtmo', 'uWaterRing']);
 
     this.progForge = linkProgram(gl, FULLSCREEN_VERT, MATERIAL_FORGE_FRAG, 'material-forge');
     this.uForge = getUniformLocations(gl, this.progForge, ['uLayer', 'uTexSize']);
 
     this.progShadow = linkProgram(gl, SHADOW_VERT, SHADOW_FRAG, 'shadow-field');
     this.uShadow = getUniformLocations(gl, this.progShadow, [
-      'uLightViewProj', 'uDrawMode', 'uRingAngle', 'uTime',
+      'uLightViewProj', 'uDrawMode', 'uRingAngle', 'uTime', 'uPlayerTransform', 'uPlayerAnim',
     ]);
 
     this.progAtom = linkProgram(gl, ATOM_VERT, ATOM_FRAG, 'invariant-atom');
     this.uAtom = getUniformLocations(gl, this.progAtom, [
       'uViewProj', 'uLightViewProj', 'uDrawMode', 'uRingAngle', 'uTime',
+      'uPlayerTransform', 'uPlayerAnim', 'uPlayerLight',
       'uMatAlbedo', 'uMatRelief', 'uRadianceIrrad', 'uRadianceDir', 'uShadowMap', 'uEnvCube',
       'uCamPos', 'uViewport', 'uSun', 'uAtmo', 'uWaterRing', 'uModeParams',
     ]);
 
     this.progWater = linkProgram(gl, WATER_VERT, WATER_FRAG, 'invariant-water');
     this.uWater = getUniformLocations(gl, this.progWater, [
-      'uViewProj', 'uTime', 'uBreeze', 'uLightViewProj',
+      'uViewProj', 'uTime', 'uBreeze', 'uLightViewProj', 'uPlayerLight',
       'uMatAlbedo', 'uMatRelief', 'uEnvCube', 'uRadianceIrrad', 'uRadianceDir', 'uShadowMap',
       'uCamPos', 'uViewport', 'uSun', 'uAtmo', 'uWaterRing', 'uModeParams',
       'uScissorNorm', 'uScissorFlag', 'uWaveCount', 'uWaveA[0]', 'uWaveB[0]',
@@ -263,6 +273,7 @@ export class KryxRenderer {
 
     this.progSky = linkProgram(gl, SKY_VERT, SKY_FRAG, 'invariant-sky');
     this.uSky = getUniformLocations(gl, this.progSky, [
+      'uShadowMap', 'uLightViewProj', 'uCamPos',
       'uCamForward', 'uCamRight', 'uCamUp', 'uViewport', 'uSun', 'uAtmo', 'uSkyMode',
     ]);
 
@@ -276,7 +287,7 @@ export class KryxRenderer {
     this.fsVao = this.gl.createVertexArray();
   }
 
-  _createMeshVao(mesh, instanceFloatArray = null) {
+  _createMeshVao(mesh, instanceFloatArray = null, dynamicInstances = false) {
     const gl = this.gl;
     const vao = gl.createVertexArray();
     gl.bindVertexArray(vao);
@@ -285,11 +296,6 @@ export class KryxRenderer {
     gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
     gl.bufferData(gl.ARRAY_BUFFER, mesh.vertices, gl.STATIC_DRAW);
 
-    // 48-byte GPU-aligned Field-Atom layout:
-    // loc 0: vec3 aPos  (offset 0)
-    // loc 1: vec3 aNorm (offset 12)
-    // loc 2: vec2 aUv   (offset 24)
-    // loc 3: vec4 aMeta (offset 32: matId, contactAO, partId, edgeHint)
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 3, gl.FLOAT, false, VERTEX_STRIDE, 0);
     gl.enableVertexAttribArray(1);
@@ -301,17 +307,21 @@ export class KryxRenderer {
 
     let instVbo = null;
     let instanceCount = 0;
-    if (instanceFloatArray && instanceFloatArray.length > 0) {
+    if (dynamicInstances || (instanceFloatArray && instanceFloatArray.length > 0)) {
       instVbo = gl.createBuffer();
       gl.bindBuffer(gl.ARRAY_BUFFER, instVbo);
-      gl.bufferData(gl.ARRAY_BUFFER, instanceFloatArray, gl.STATIC_DRAW);
+      if (dynamicInstances) {
+        gl.bufferData(gl.ARRAY_BUFFER, MAX_DYNAMIC_INSTANCES * 32, gl.DYNAMIC_DRAW);
+      } else {
+        gl.bufferData(gl.ARRAY_BUFFER, instanceFloatArray, gl.STATIC_DRAW);
+        instanceCount = instanceFloatArray.length / 8;
+      }
       gl.enableVertexAttribArray(4);
       gl.vertexAttribPointer(4, 4, gl.FLOAT, false, 32, 0);
       gl.vertexAttribDivisor(4, 1);
       gl.enableVertexAttribArray(5);
       gl.vertexAttribPointer(5, 4, gl.FLOAT, false, 32, 16);
       gl.vertexAttribDivisor(5, 1);
-      instanceCount = instanceFloatArray.length / 8;
     }
 
     const ibo = gl.createBuffer();
@@ -330,7 +340,7 @@ export class KryxRenderer {
       gpuBytes:
         mesh.vertices.byteLength +
         mesh.indices.byteLength +
-        (instanceFloatArray ? instanceFloatArray.byteLength : 0),
+        (dynamicInstances ? MAX_DYNAMIC_INSTANCES * 32 : (instanceFloatArray ? instanceFloatArray.byteLength : 0)),
     };
   }
 
@@ -362,8 +372,19 @@ export class KryxRenderer {
 
   _initFieldAtomMeshes() {
     const compiled = compileSceneFieldAtoms();
-    this.fieldStats = compiled.stats;
-    this.fieldGpuBytes = compiled.gpuBytes;
+    const playerMesh = buildPlayerGeometry();
+    const relicMesh = buildRelicCrystalTemplate();
+
+    this.sanctuaryCollider = compiled.collider;
+    this.fieldStats = {
+      ...compiled.stats,
+      totalTriangles: compiled.stats.totalTriangles + Math.floor(playerMesh.indexCount / 3),
+    };
+    this.fieldGpuBytes =
+      compiled.gpuBytes +
+      playerMesh.vertices.byteLength + playerMesh.indices.byteLength +
+      relicMesh.vertices.byteLength + relicMesh.indices.byteLength +
+      MAX_DYNAMIC_INSTANCES * 32;
 
     this.meshBasalt   = this._createMeshVao(compiled.hexTemplate, compiled.basaltInstances.data);
     this.meshMonolith = this._createMeshVao(compiled.monolith);
@@ -373,11 +394,25 @@ export class KryxRenderer {
     this.meshFlora    = this._createMeshVao(compiled.floraTemplate, compiled.floraInstances.data);
     this.meshWater    = this._createMeshVao(compiled.water);
     this.meshMotes    = this._createMoteVao(compiled.motes);
+    this.meshPlayer   = this._createMeshVao(playerMesh);
+    this.meshDynamic  = this._createMeshVao(relicMesh, null, true);
   }
 
   /**
-   * Public Library API: Upload a compiled KryxWorld (custom meshes & instanced groups) onto the GPU.
+   * Public Game SDK API: Update dynamic game instances (collectibles, props, physics cubes)
+   * with zero GPU buffer reallocation (8 floats/instance: [tx, ty, tz, scale, rotY, tiltX, tiltZ, ao]).
    */
+  setDynamicInstances(float32Data, count) {
+    const clamped = Math.max(0, Math.min(MAX_DYNAMIC_INSTANCES, count | 0));
+    this.dynamicInstanceCount = clamped;
+    if (clamped > 0 && float32Data) {
+      const gl = this.gl;
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.meshDynamic.instVbo);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, float32Data.subarray(0, clamped * 8));
+      gl.bindBuffer(gl.ARRAY_BUFFER, null);
+    }
+  }
+
   loadCustomWorld(worldDescriptor) {
     this._disposeCustomWorld();
     if (!worldDescriptor) {
@@ -457,7 +492,6 @@ export class KryxRenderer {
       }
       return tex;
     };
-
     this.matAlbedoArray = createMatArray();
     this.matReliefArray = createMatArray();
     this.matForgeFbo = gl.createFramebuffer();
@@ -484,14 +518,11 @@ export class KryxRenderer {
     }
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-
-    // Hardware mipmaps for zero-shimmer, razor-sharp anisotropic rock/travertine/gold at all distances!
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.matAlbedoArray);
     gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.matReliefArray);
     gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
-
     this.materialsForged = true;
   }
 
@@ -517,22 +548,10 @@ export class KryxRenderer {
 
   _initEnvCubemapResources() {
     const gl = this.gl;
-
-    // 512x512x6 HDR-codec Reflection Cubemap with mipmaps!
     this.envCube = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_CUBE_MAP, this.envCube);
     for (let f = 0; f < 6; f++) {
-      gl.texImage2D(
-        gl.TEXTURE_CUBE_MAP_POSITIVE_X + f,
-        0,
-        gl.RGBA8,
-        CUBE_SIZE,
-        CUBE_SIZE,
-        0,
-        gl.RGBA,
-        gl.UNSIGNED_BYTE,
-        null
-      );
+      gl.texImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X + f, 0, gl.RGBA8, CUBE_SIZE, CUBE_SIZE, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
     }
     gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
@@ -540,7 +559,6 @@ export class KryxRenderer {
     gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE);
 
-    // 1x1 dummy cubemap bound during envCube bake so WebGL2 NEVER triggers a texture feedback warning
     this.dummyCube = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_CUBE_MAP, this.dummyCube);
     const px = new Uint8Array([32, 42, 64, 255]);
@@ -566,8 +584,6 @@ export class KryxRenderer {
     const customBytes =
       this.customMeshes.reduce((s, m) => s + m.gpuBytes, 0) +
       this.customInstanced.reduce((s, m) => s + m.gpuBytes, 0);
-
-    // Invariant VRAM (ALL persistent — ZERO per-frame HDR/Opaque/Bloom/Mirror/Accum FBOs!):
     const radianceBytes = 512 * 256 * (this.hdrBytesPerPixel + 4);
     const matArrayBytes = Math.round(MAT_SIZE * MAT_SIZE * MAT_LAYERS * 4 * 2 * 1.333);
     const shadowBytes = SHADOW_SIZE * SHADOW_SIZE * 4;
@@ -576,10 +592,7 @@ export class KryxRenderer {
       radianceBytes + matArrayBytes + shadowBytes + envCubeBytes + this.fieldGpuBytes + customBytes;
   }
 
-  get quality() {
-    return this.qualityIndex;
-  }
-
+  get quality() { return this.qualityIndex; }
   set quality(v) {
     const next = resolveQualityPreset(v);
     this.qualityPreset = next;
@@ -611,7 +624,6 @@ export class KryxRenderer {
     const scale = this.qualityPreset.renderScale;
     const targetW = Math.max(240, Math.floor(cssWidth * clampedDpr * scale));
     const targetH = Math.max(180, Math.floor(cssHeight * clampedDpr * scale));
-
     if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
       this.canvas.width = targetW;
       this.canvas.height = targetH;
@@ -627,74 +639,60 @@ export class KryxRenderer {
   _updateLightMatrix(sceneDNA) {
     const law = sceneDNA.lawBuffer;
     const sx = law[0], sy = Math.max(law[1], 0.14), sz = law[2];
-    const inv = 30.0 / (Math.hypot(sx, sy, sz) || 1.0);
+    const inv = 28.0 / (Math.hypot(sx, sy, sz) || 1.0);
     const d = this._lightPos;
     d[0] = sx * inv; d[1] = sy * inv; d[2] = sz * inv;
     mat4LookAt(this._lightView, d, this._origin, this._upY);
-    mat4Ortho(this._lightProj, -16.5, 16.5, -16.5, 16.5, 4.0, 62.0);
+    mat4Ortho(this._lightProj, -13.5, 13.5, -13.5, 13.5, 4.0, 58.0);
     mat4Multiply(this._lightViewProj, this._lightProj, this._lightView);
   }
 
-  _drawSolidGeometry(progLocs, ringAngle, time, drawFjord = true, drawFlora = true) {
+  _drawSolidGeometry(progLocs, ringAngle, time, player, drawFjord = true, drawFlora = true, drawPlayer = true) {
     const gl = this.gl;
     let draws = 0;
 
+    // Upload articulated player uniforms once per solid draw group
+    if (player && player.visible && drawPlayer) {
+      gl.uniform4fv(progLocs.uPlayerTransform, player.uniformTransform);
+      gl.uniform4fv(progLocs.uPlayerAnim, player.uniformAnim);
+      gl.uniform1i(progLocs.uDrawMode, 5);
+      gl.bindVertexArray(this.meshPlayer.vao);
+      gl.drawElements(gl.TRIANGLES, this.meshPlayer.indexCount, this.meshPlayer.indexType, 0);
+      draws++;
+    }
+
     if (this.includeDefaultSanctuary) {
-      // 1. Sanctuary Monolith + Carved Voussoir Arch + Stairs + Obelisks (mode 0)
       gl.uniform1i(progLocs.uDrawMode, 0);
       gl.bindVertexArray(this.meshMonolith.vao);
       gl.drawElements(gl.TRIANGLES, this.meshMonolith.indexCount, this.meshMonolith.indexType, 0);
       draws++;
 
-      // 2. Dynamic Hovering Gyroscope Rings + Faceted Obsidian Core (mode 2)
       gl.uniform1i(progLocs.uDrawMode, 2);
       gl.uniform1f(progLocs.uRingAngle, ringAngle);
       gl.bindVertexArray(this.meshRings.vao);
       gl.drawElements(gl.TRIANGLES, this.meshRings.indexCount, this.meshRings.indexType, 0);
       draws++;
 
-      // 3. Instanced Chamfered Hexagonal Basalt Columns (~136 columns -> 1 draw, mode 1)
       gl.uniform1i(progLocs.uDrawMode, 1);
       gl.bindVertexArray(this.meshBasalt.vao);
-      gl.drawElementsInstanced(
-        gl.TRIANGLES,
-        this.meshBasalt.indexCount,
-        this.meshBasalt.indexType,
-        0,
-        this.meshBasalt.instanceCount
-      );
+      gl.drawElementsInstanced(gl.TRIANGLES, this.meshBasalt.indexCount, this.meshBasalt.indexType, 0, this.meshBasalt.instanceCount);
       draws++;
 
-      // 4. Instanced Coastal Volcanic Boulders (~155 boulders -> 1 draw, mode 3)
       if (this.meshBoulders.instanceCount > 0) {
         gl.uniform1i(progLocs.uDrawMode, 3);
         gl.bindVertexArray(this.meshBoulders.vao);
-        gl.drawElementsInstanced(
-          gl.TRIANGLES,
-          this.meshBoulders.indexCount,
-          this.meshBoulders.indexType,
-          0,
-          this.meshBoulders.instanceCount
-        );
+        gl.drawElementsInstanced(gl.TRIANGLES, this.meshBoulders.indexCount, this.meshBoulders.indexType, 0, this.meshBoulders.instanceCount);
         draws++;
       }
 
-      // 5. Instanced Wind-Swaying Nordic Moss & Grass Tufts (~600 tufts -> 1 draw, mode 4)
       if (drawFlora && this.meshFlora.instanceCount > 0) {
         gl.uniform1i(progLocs.uDrawMode, 4);
         gl.uniform1f(progLocs.uTime, time);
         gl.bindVertexArray(this.meshFlora.vao);
-        gl.drawElementsInstanced(
-          gl.TRIANGLES,
-          this.meshFlora.indexCount,
-          this.meshFlora.indexType,
-          0,
-          this.meshFlora.instanceCount
-        );
+        gl.drawElementsInstanced(gl.TRIANGLES, this.meshFlora.indexCount, this.meshFlora.indexType, 0, this.meshFlora.instanceCount);
         draws++;
       }
 
-      // 6. Tectonic Ridged-Multifractal Fjord Amphitheater Cliffs (mode 0)
       if (drawFjord) {
         gl.uniform1i(progLocs.uDrawMode, 0);
         gl.bindVertexArray(this.meshFjord.vao);
@@ -703,7 +701,15 @@ export class KryxRenderer {
       }
     }
 
-    // 7. Custom User KryxWorld Meshes & Instanced Batches!
+    // Dynamic Game SDK instances (collectible crystals / runtime props!)
+    if (this.dynamicInstanceCount > 0) {
+      gl.uniform1i(progLocs.uDrawMode, 3);
+      gl.bindVertexArray(this.meshDynamic.vao);
+      gl.drawElementsInstanced(gl.TRIANGLES, this.meshDynamic.indexCount, this.meshDynamic.indexType, 0, this.dynamicInstanceCount);
+      draws++;
+    }
+
+    // Custom User KryxWorld Meshes & Instanced Batches
     if (this.customMeshes.length > 0) {
       gl.uniform1i(progLocs.uDrawMode, 0);
       for (let i = 0; i < this.customMeshes.length; i++) {
@@ -727,7 +733,7 @@ export class KryxRenderer {
     return draws;
   }
 
-  _bakeShadowField(sceneDNA, time) {
+  _bakeShadowField(sceneDNA, time, player) {
     const gl = this.gl;
     this._updateLightMatrix(sceneDNA);
 
@@ -745,14 +751,18 @@ export class KryxRenderer {
     gl.useProgram(this.progShadow);
     gl.uniformMatrix4fv(this.uShadow.uLightViewProj, false, this._lightViewProj);
 
-    const draws = this._drawSolidGeometry(this.uShadow, sceneDNA.lawBuffer[11], time, false, false);
+    const draws = this._drawSolidGeometry(this.uShadow, sceneDNA.lawBuffer[11], time, player, false, false, true);
     this.shadowDirty = false;
     this._shadowBakeCount++;
     this._lastRingShadowAngle = sceneDNA.lawBuffer[11];
+    if (player && player.visible) {
+      this._lastPlayerShadowX = player.position[0];
+      this._lastPlayerShadowZ = player.position[2];
+    }
     return draws;
   }
 
-  _bindSharedAtomUniforms(sceneDNA, viewProj, camPos, vw, vh, fovRad, vizMode, tonemapFlag, time, envCubeTex) {
+  _bindSharedAtomUniforms(sceneDNA, viewProj, camPos, vw, vh, fovRad, vizMode, tonemapFlag, time, envCubeTex, playerLight) {
     const gl = this.gl;
     const law = sceneDNA.lawBuffer;
     const tanHalfFov = Math.tan(fovRad * 0.5);
@@ -780,6 +790,7 @@ export class KryxRenderer {
     gl.uniform4f(this.uAtom.uAtmo, law[4], law[5], law[6], law[7]);
     gl.uniform4f(this.uAtom.uWaterRing, law[8], law[9], law[10], law[11]);
     gl.uniform4f(this.uAtom.uModeParams, vizMode, tonemapFlag, this.qualityPreset.qualityLevel, time);
+    gl.uniform4fv(this.uAtom.uPlayerLight, playerLight || this._zeroVec4);
   }
 
   _bakeEnvCubemap(sceneDNA, time) {
@@ -808,48 +819,34 @@ export class KryxRenderer {
       mat4LookAt(this._cubeView, this._cubePos, this._cubeTarget, this._cubeUp);
       mat4Multiply(this._cubeViewProj, this._cubeProj, this._cubeView);
 
-      gl.framebufferTexture2D(
-        gl.FRAMEBUFFER,
-        gl.COLOR_ATTACHMENT0,
-        gl.TEXTURE_CUBE_MAP_POSITIVE_X + f,
-        this.envCube,
-        0
-      );
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_CUBE_MAP_POSITIVE_X + f, this.envCube, 0);
       gl.depthMask(true);
       gl.depthFunc(gl.LESS);
       gl.clearColor(0, 0, 0, 1);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
-      // Draw Sanctuary geometry into cubemap face (using dummyCube on TEXTURE5 -> 0 feedback loops!)
       this._bindSharedAtomUniforms(
-        sceneDNA,
-        this._cubeViewProj,
-        this._cubePos,
-        CUBE_SIZE,
-        CUBE_SIZE,
-        Math.PI * 0.5,
-        0,
-        0.0, // tonemapFlag = 0 -> HDR-in-RGBA8 codec!
-        time,
-        this.dummyCube
+        sceneDNA, this._cubeViewProj, this._cubePos,
+        CUBE_SIZE, CUBE_SIZE, Math.PI * 0.5, 0, 0.0, time, this.dummyCube, this._zeroVec4
       );
-      draws += this._drawSolidGeometry(this.uAtom, law[11], time, true, false);
+      draws += this._drawSolidGeometry(this.uAtom, law[11], time, null, true, false, false);
 
-      // Early-Z Sky into open cubemap face pixels!
-      // Extract basis vectors from column-major view matrix:
-      // Row 0 = right, Row 1 = up, -Row 2 = forward
       const vm = this._cubeView;
       gl.depthFunc(gl.LEQUAL);
       gl.depthMask(false);
       gl.disable(gl.CULL_FACE);
       gl.useProgram(this.progSky);
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.shadowTex);
+      gl.uniform1i(this.uSky.uShadowMap, 0);
+      gl.uniformMatrix4fv(this.uSky.uLightViewProj, false, this._lightViewProj);
+      gl.uniform3f(this.uSky.uCamPos, this._cubePos[0], this._cubePos[1], this._cubePos[2]);
       gl.uniform3f(this.uSky.uCamRight, vm[0], vm[4], vm[8]);
       gl.uniform3f(this.uSky.uCamUp, vm[1], vm[5], vm[9]);
       gl.uniform3f(this.uSky.uCamForward, -vm[2], -vm[6], -vm[10]);
       gl.uniform4f(this.uSky.uViewport, CUBE_SIZE, CUBE_SIZE, 1.0, 1.0);
       gl.uniform4f(this.uSky.uSun, law[0], law[1], law[2], law[3]);
       gl.uniform4f(this.uSky.uAtmo, law[4], law[5], law[6], law[7]);
-      gl.uniform2f(this.uSky.uSkyMode, 0.0, 0.0);
+      gl.uniform3f(this.uSky.uSkyMode, 0.0, 0.0, 0.0);
       gl.bindVertexArray(this.fsVao);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.enable(gl.CULL_FACE);
@@ -871,12 +868,10 @@ export class KryxRenderer {
     const disjoint = gl.getParameter(this.extTimerQuery.GPU_DISJOINT_EXT);
     while (this._pendingQueries.length > 0) {
       const q = this._pendingQueries[0];
-      const available = gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE);
-      if (!available) break;
+      if (!gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE)) break;
       this._pendingQueries.shift();
       if (!disjoint) {
-        const ns = gl.getQueryParameter(q, gl.QUERY_RESULT);
-        this.lastGpuMs = ns / 1e6;
+        this.lastGpuMs = gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6;
       }
       gl.deleteQuery(q);
     }
@@ -885,7 +880,7 @@ export class KryxRenderer {
   /**
    * Execute 1 Zero-Flush Direct-to-Screen Hardware-MSAA Render Pass (or 0 draws in COLD_SLEEP!).
    */
-  render({ sceneDNA, camera, equilibrium, radianceCache }) {
+  render({ sceneDNA, camera, equilibrium, radianceCache, player = null }) {
     const gl = this.gl;
     this._pollGpuTimer();
 
@@ -907,8 +902,9 @@ export class KryxRenderer {
     let drawCalls = 0;
     const law = sceneDNA.lawBuffer;
     const time = equilibrium.time;
+    const playerLight = (player && player.visible) ? player.staffLight : this._zeroVec4;
 
-    // 1. Incremental Persistent 3D World Radiance Cache Bake (0 ms during camera flight!)
+    // 1. Incremental Persistent 3D World Radiance Cache Bake (0 ms on camera move!)
     const bakeRect = radianceCache.consumeBakeRect();
     if (bakeRect) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.radianceFbo);
@@ -929,7 +925,6 @@ export class KryxRenderer {
       gl.disable(gl.SCISSOR_TEST);
       drawCalls++;
 
-      // Once GI finishes baking after a sun change, mark shadow + env cubemap for one-shot update
       if (!radianceCache.isDirty) {
         this.shadowDirty = true;
         this.envDirty = true;
@@ -938,20 +933,24 @@ export class KryxRenderer {
       radianceCache.recordCameraRead(camera.isMoving);
     }
 
-    // 2. Frozen Hardware Shadow Field (ONLY when sun changes or ring rotates noticeably!)
+    // 2. Frozen Hardware Shadow Field (updates ONLY on sun change, ring rotation, or player move!)
     const ringMoved = Math.abs(law[11] - this._lastRingShadowAngle) > 0.06;
-    if (this.shadowDirty || (ringMoved && state !== ENGINE_STATES.COLD_SLEEP)) {
-      drawCalls += this._bakeShadowField(sceneDNA, time);
+    const playerMoved = Boolean(
+      player && player.visible &&
+      (Math.abs(player.position[0] - this._lastPlayerShadowX) > 0.08 ||
+       Math.abs(player.position[2] - this._lastPlayerShadowZ) > 0.08)
+    );
+    if (this.shadowDirty || ((ringMoved || playerMoved) && state !== ENGINE_STATES.COLD_SLEEP)) {
+      drawCalls += this._bakeShadowField(sceneDNA, time, player);
     }
 
-    // 3. Startup / Sun-Change Parallax-Corrected Reflection Cubemap (0 ms during camera flight & waves!)
+    // 3. Startup / Sun-Change Parallax-Corrected Reflection Cubemap (0 ms during gameplay & camera flight!)
     if (this.envDirty && !radianceCache.isDirty) {
       drawCalls += this._bakeEnvCubemap(sceneDNA, time);
     }
 
     // =========================================================================
     // 4. SINGLE ZERO-FLUSH DIRECT-TO-SCREEN HARDWARE-MSAA RENDER PASS!!
-    //    (0 FBO switches, 0 blitFramebuffer, 0 Bloom/HDR/Composite passes!)
     // =========================================================================
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, this.renderW, this.renderH);
@@ -963,27 +962,18 @@ export class KryxRenderer {
     gl.enable(gl.CULL_FACE);
     gl.cullFace(gl.BACK);
 
-    // Explicit clear lets mobile TBDR GPUs skip loading previous frame from DRAM!
     gl.clearColor(0.02, 0.03, 0.05, 1.0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
-    // 4a. Solid Architectural & Geological Field Atoms (Front-to-Back for Hardware Early-Z!)
+    // 4a. Solid World + Playable Articulated Character + Dynamic Game Relics
     const fovRad = (camera.fovDeg * Math.PI) / 180.0;
     this._bindSharedAtomUniforms(
-      sceneDNA,
-      camera.viewProj,
-      camera.position,
-      this.renderW,
-      this.renderH,
-      fovRad,
-      this.vizMode,
-      1.0, // tonemapFlag = 1 -> Inline AgX directly to screen!
-      time,
-      this.envCube
+      sceneDNA, camera.viewProj, camera.position,
+      this.renderW, this.renderH, fovRad, this.vizMode, 1.0, time, this.envCube, playerLight
     );
-    drawCalls += this._drawSolidGeometry(this.uAtom, law[11], time, true, true);
+    drawCalls += this._drawSolidGeometry(this.uAtom, law[11], time, player, true, true, true);
 
-    // 4b. Single-Pass Analytical Causal Water Continuum (Exact Wave-Field Hessian Caustics + Parallax Cubemap!)
+    // 4b. Single-Pass Analytical Causal Water (5-Octave Glitter + Chromatic Hessian Caustics + Cubemap!)
     if (this.includeDefaultSanctuary) {
       gl.useProgram(this.progWater);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.matAlbedoArray);
@@ -1017,6 +1007,7 @@ export class KryxRenderer {
         this.qualityPreset.qualityLevel,
         time
       );
+      gl.uniform4fv(this.uWater.uPlayerLight, playerLight);
 
       const sc = equilibrium.scissor;
       gl.uniform4f(
@@ -1040,29 +1031,27 @@ export class KryxRenderer {
       drawCalls++;
     }
 
-    // 4c. Early-Z Zero-Overdraw Physical Sky + Volumetric Nordic Clouds (shades ONLY open sky pixels!)
+    // 4c. Early-Z Physical Sky + Volumetric Clouds + Arch Sun-Shafts!
     gl.depthFunc(gl.LEQUAL);
     gl.depthMask(false);
     gl.disable(gl.CULL_FACE);
     gl.useProgram(this.progSky);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.shadowTex);
+    gl.uniform1i(this.uSky.uShadowMap, 0);
+    gl.uniformMatrix4fv(this.uSky.uLightViewProj, false, this._lightViewProj);
+    gl.uniform3f(this.uSky.uCamPos, camera.position[0], camera.position[1], camera.position[2]);
     gl.uniform3f(this.uSky.uCamForward, camera.forward[0], camera.forward[1], camera.forward[2]);
     gl.uniform3f(this.uSky.uCamRight, camera.right[0], camera.right[1], camera.right[2]);
     gl.uniform3f(this.uSky.uCamUp, camera.up[0], camera.up[1], camera.up[2]);
-    gl.uniform4f(
-      this.uSky.uViewport,
-      this.renderW,
-      this.renderH,
-      Math.tan(fovRad * 0.5),
-      camera.aspect
-    );
+    gl.uniform4f(this.uSky.uViewport, this.renderW, this.renderH, Math.tan(fovRad * 0.5), camera.aspect);
     gl.uniform4f(this.uSky.uSun, law[0], law[1], law[2], law[3]);
     gl.uniform4f(this.uSky.uAtmo, law[4], law[5], law[6], law[7]);
-    gl.uniform2f(this.uSky.uSkyMode, this.vizMode, 1.0);
+    gl.uniform3f(this.uSky.uSkyMode, this.vizMode, 1.0, this.qualityPreset.qualityLevel);
     gl.bindVertexArray(this.fsVao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     drawCalls++;
 
-    // 4d. Floating Sunlit Golden Sanctuary Motes (1 additive instanced draw, occluded by hardware depth!)
+    // 4d. Floating Golden Sanctuary Motes & Brazier Embers
     if (this.includeDefaultSanctuary && this.vizMode === 0 && this.meshMotes.count > 0) {
       gl.depthFunc(gl.LESS);
       gl.depthMask(false);
@@ -1111,6 +1100,8 @@ export class KryxRenderer {
     deleteMesh(this.meshFlora);
     deleteMesh(this.meshWater);
     deleteMesh(this.meshMotes);
+    deleteMesh(this.meshPlayer);
+    deleteMesh(this.meshDynamic);
 
     gl.deleteFramebuffer(this.radianceFbo);
     gl.deleteFramebuffer(this.matForgeFbo);

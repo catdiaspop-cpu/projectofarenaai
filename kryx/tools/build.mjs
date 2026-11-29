@@ -40,8 +40,11 @@ function measureDir(dir) {
 fs.rmSync(dist, { recursive: true, force: true });
 fs.mkdirSync(dist, { recursive: true });
 
-// 1. Copy KRYX library source tree into dist/src/
+// 1. Copy KRYX library source tree & TypeScript declarations into dist/
 copyDir(path.join(root, 'src'), path.join(dist, 'src'));
+if (fs.existsSync(path.join(root, 'types'))) {
+  copyDir(path.join(root, 'types'), path.join(dist, 'types'));
+}
 
 // 2. Copy demo showcase assets into dist/ root
 for (const file of ['index.html', 'styles.css', 'favicon.svg']) {

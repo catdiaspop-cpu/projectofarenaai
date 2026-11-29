@@ -1,13 +1,18 @@
-// KRYX High-Level Engine Orchestrator
-// Event-Time Render Loop: wakes instantly on input/disturbance, converges cleanly,
+// KRYX v0.5 High-Level Engine Orchestrator
+// Event-Time Render Loop: wakes instantly on input/disturbance/player action, converges cleanly,
 // and suspends requestAnimationFrame completely in COLD_SLEEP (0% CPU, 0% GPU).
+// Includes built-in Playable 3D Pilgrim Character, Unified Input (Keyboard/Touch/Gamepad),
+// Zero-Asset Procedural Audio, and Developer Game Loop Hooks.
 
 import { SceneDNA, SpatialFieldArena } from './arena.js';
 import { EquilibriumEngine, ENGINE_STATES } from './equilibrium.js';
 import { CameraReader, CAMERA_PRESETS } from './camera.js';
 import { WorldRadianceCache } from './radiance.js';
 import { KryxProfiler } from './profiler.js';
-import { KryxRenderer, QUALITY_PRESETS, VIZ_MODES } from '../gpu/renderer.js';
+import { KryxPlayer } from './player.js';
+import { InputManager } from '../sdk/input.js';
+import { ProceduralAudio } from '../sdk/audio.js';
+import { KryxRenderer } from '../gpu/renderer.js';
 
 export class KryxEngine {
   constructor(canvas, options = {}) {
@@ -17,10 +22,28 @@ export class KryxEngine {
     this.equilibrium = new EquilibriumEngine(this.scene);
     this.radiance = new WorldRadianceCache(this.scene);
     this.profiler = new KryxProfiler();
-    this.renderer = new KryxRenderer(canvas);
+    this.renderer = new KryxRenderer(canvas, { quality: options.quality ?? 1 });
+
+    // v0.5 Playable Character + Unified Input + Zero-Asset Audio
+    this.audio = new ProceduralAudio();
+    this.player = new KryxPlayer({
+      ...(options.player || {}),
+      onFootstep: (_pos, inWater, speedNorm) => this.audio.playFootstep(inWater, 0.55 + speedNorm * 0.65),
+      onJump: (_pos, inWater) => this.audio.playJump(inWater),
+      onPulse: () => this.audio.playStaffPulse(),
+    });
+    this.playerMode = Boolean(options.playerMode);
+    this.player.setEnabled(this.playerMode, true);
+
+    this.input = new InputManager();
+    this.input.onWake = () => this.wake();
+    if (options.attachInput !== false && typeof window !== 'undefined') {
+      this.input.attach(window);
+    }
 
     this.onTelemetry = options.onTelemetry || null;
     this.onStateChange = options.onStateChange || null;
+    this.onPlayerModeChange = options.onPlayerModeChange || null;
 
     this._running = false;
     this._rafId = null;
@@ -29,10 +52,34 @@ export class KryxEngine {
     this._lastEmittedState = null;
     this._keys = new Set();
     this._pickScratch = new Float32Array(3);
+    this._updateHooks = [];
 
     this.setQuality(options.quality ?? 1);
     this.resize();
+    if (this.playerMode) {
+      this._snapCameraToPlayer(true);
+    }
     this._boundTick = this._tick.bind(this);
+  }
+
+  _snapCameraToPlayer(instant = false) {
+    const p = this.player.position;
+    this.camera.autoOrbit = false;
+    this.camera.goalTarget[0] = p[0];
+    this.camera.goalTarget[1] = p[1] + 1.38;
+    this.camera.goalTarget[2] = p[2];
+    this.camera.goalYaw = 0.0;
+    this.camera.goalPitch = 0.28;
+    this.camera.goalDistance = 5.4;
+    if (instant) {
+      this.camera.target.set(this.camera.goalTarget);
+      this.camera.yaw = this.camera.goalYaw;
+      this.camera.pitch = this.camera.goalPitch;
+      this.camera.distance = this.camera.goalDistance;
+      this.camera.updateMatrices(this.renderer.renderW, this.renderer.renderH, true);
+    } else {
+      this.camera.isMoving = true;
+    }
   }
 
   start() {
@@ -60,10 +107,21 @@ export class KryxEngine {
     }
   }
 
+  /**
+   * Public Game SDK Hook: Register a per-frame callback `(dt, inputState, engine) => void`.
+   */
+  addUpdateHook(fn) {
+    this._updateHooks.push(fn);
+    return () => {
+      const idx = this._updateHooks.indexOf(fn);
+      if (idx >= 0) this._updateHooks.splice(idx, 1);
+    };
+  }
+
   resize() {
     const rect = this.canvas.getBoundingClientRect();
-    const w = Math.max(1, Math.round(rect.width || this.canvas.clientWidth || window.innerWidth));
-    const h = Math.max(1, Math.round(rect.height || this.canvas.clientHeight || window.innerHeight));
+    const w = Math.max(1, Math.round(rect.width || this.canvas.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 800)));
+    const h = Math.max(1, Math.round(rect.height || this.canvas.clientHeight || (typeof window !== 'undefined' ? window.innerHeight : 600)));
     const dpr = typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1;
     const changed = this.renderer.resize(w, h, dpr);
     if (changed) {
@@ -80,6 +138,50 @@ export class KryxEngine {
     this.resize();
     this.equilibrium.invalidateConvergence();
     this.wake();
+  }
+
+  /**
+   * Toggle between Playable 3rd-Person Character Mode and Free Showcase Camera Mode.
+   */
+  setPlayerMode(enabled) {
+    const next = Boolean(enabled);
+    if (this.playerMode === next) return;
+    this.playerMode = next;
+    this.player.setEnabled(next, false);
+    if (next) {
+      this._snapCameraToPlayer(false);
+    } else {
+      this.camera.applyPreset('vista', false);
+    }
+    this.renderer.shadowDirty = true;
+    this.equilibrium.invalidateConvergence();
+    if (this.onPlayerModeChange) this.onPlayerModeChange(next);
+    this.wake();
+  }
+
+  togglePlayerMode() {
+    this.setPlayerMode(!this.playerMode);
+    return this.playerMode;
+  }
+
+  triggerPlayerPulse() {
+    if (!this.playerMode) this.setPlayerMode(true);
+    this.player.triggerPulse(this.equilibrium);
+    this.wake();
+    return true;
+  }
+
+  setVirtualStick(x, y) {
+    this.input.setVirtualStick(x, y);
+  }
+
+  addVirtualLook(dx, dy) {
+    this.camera.orbit(dx, dy);
+    this.wake();
+  }
+
+  setVirtualButton(name, pressed) {
+    this.input.setVirtualButton(name, pressed);
   }
 
   /**
@@ -148,11 +250,13 @@ export class KryxEngine {
   }
 
   setAutoOrbit(enabled) {
+    if (enabled && this.playerMode) this.setPlayerMode(false);
     this.camera.autoOrbit = Boolean(enabled);
     if (enabled) this.wake();
   }
 
   applyCameraPreset(id) {
+    if (this.playerMode) this.setPlayerMode(false);
     if (this.camera.applyPreset(id, false)) {
       this.equilibrium.invalidateConvergence();
       this.wake();
@@ -162,6 +266,7 @@ export class KryxEngine {
   dropStoneAtScreen(normX, normY, strength = 1.0) {
     if (this.camera.pickWaterPlane(normX, normY, 0.0, this._pickScratch)) {
       this.equilibrium.dropStone(this._pickScratch[0], this._pickScratch[2], strength);
+      this.audio.playFootstep(true, strength);
       this.wake();
       return { x: this._pickScratch[0], z: this._pickScratch[2] };
     }
@@ -173,6 +278,10 @@ export class KryxEngine {
     this.wake();
   }
 
+  spawnWave(x, z, strength = 0.24) {
+    this.dropStoneAtWorld(x, z, strength);
+  }
+
   restoreCalmEquilibrium() {
     this.camera.autoOrbit = false;
     this.equilibrium.restoreEquilibrium();
@@ -182,13 +291,15 @@ export class KryxEngine {
   setKeyState(code, pressed) {
     if (pressed) {
       this._keys.add(code);
+      this.input.keys.add(code);
       this.wake();
     } else {
       this._keys.delete(code);
+      this.input.keys.delete(code);
     }
   }
 
-  _processKeyboard(dt) {
+  _processFreeCameraKeyboard(dt) {
     if (this._keys.size === 0) return;
     const speed = 5.5 * dt;
     let fwd = 0, right = 0, up = 0;
@@ -211,9 +322,32 @@ export class KryxEngine {
     const dt = Math.min(0.05, Math.max(0.001, (nowMs - this._lastFrameMs) * 0.001));
     this._lastFrameMs = nowMs;
 
-    this._processKeyboard(dt);
-    this.camera.step(dt, this.renderer.renderW, this.renderer.renderH);
-    const invariantBusy = this.radiance.isDirty || this.renderer.shadowDirty || this.renderer.envDirty;
+    const inputState = this.input.poll();
+    let playerActive = false;
+
+    if (this.playerMode) {
+      playerActive =
+        this.player.step(dt, inputState, this.camera, this.renderer.sanctuaryCollider, this.equilibrium) ||
+        inputState.anyActive;
+      this.camera.step(dt, this.renderer.renderW, this.renderer.renderH);
+    } else {
+      this._processFreeCameraKeyboard(dt);
+      this.camera.step(dt, this.renderer.renderW, this.renderer.renderH);
+    }
+
+    // Run registered game/developer update hooks
+    for (let i = 0; i < this._updateHooks.length; i++) {
+      this._updateHooks[i](dt, inputState, this);
+    }
+
+    const dynamicSpinning = this.renderer.dynamicInstanceCount > 0;
+    const invariantBusy =
+      this.radiance.isDirty ||
+      this.renderer.shadowDirty ||
+      this.renderer.envDirty ||
+      playerActive ||
+      dynamicSpinning;
+
     const state = this.equilibrium.step(
       dt,
       this.camera,
@@ -227,10 +361,10 @@ export class KryxEngine {
       camera: this.camera,
       equilibrium: this.equilibrium,
       radianceCache: this.radiance,
+      player: this.player,
     });
 
     const cpuMs = performance.now() - cpuStart;
-    const reprojectionActive = false;
 
     this.profiler.recordFrame({
       nowMs,
@@ -239,7 +373,7 @@ export class KryxEngine {
       drawCalls,
       state,
       scissorCoverage: this.equilibrium.scissorCoverage,
-      reprojectionActive,
+      reprojectionActive: false,
       cacheHitRatio: this.radiance.cacheHitRatio,
       convergenceFrame: this.equilibrium.convergenceFrame,
       maxConvergenceFrames: this.equilibrium.maxConvergenceFrames,
@@ -260,10 +394,14 @@ export class KryxEngine {
       this.onTelemetry(this.profiler);
     }
 
-    // True Event-Time Cold Sleep: STOP scheduling requestAnimationFrame when fully in equilibrium!
-    const stillBusy = this.radiance.isDirty || this.renderer.shadowDirty || this.renderer.envDirty;
+    const stillBusy =
+      this.radiance.isDirty ||
+      this.renderer.shadowDirty ||
+      this.renderer.envDirty ||
+      playerActive ||
+      dynamicSpinning;
+
     if (state === ENGINE_STATES.COLD_SLEEP && !stillBusy && this._keys.size === 0) {
-      // Zero CPU callbacks, zero GPU draws until next wake() event!
       this.profiler.drawCallsPerSec = 0;
       this.profiler.drawCallsThisFrame = 0;
       this.profiler.fps = 0;
@@ -279,10 +417,12 @@ export class KryxEngine {
    * directly on the user's real GPU.
    */
   async runLiveBenchmark(onProgress = null) {
+    const savedPlayerMode = this.playerMode;
     const savedAutoOrbit = this.camera.autoOrbit;
     const savedRain = this.equilibrium.rainEnabled;
     const savedRingSpin = this.scene.ringSpinSpeed;
     const savedViz = this.renderer.vizMode;
+    const savedDynamicCount = this.renderer.dynamicInstanceCount;
 
     const waitFrames = (count, onFrame) => new Promise((resolve) => {
       let n = 0;
@@ -295,12 +435,13 @@ export class KryxEngine {
       requestAnimationFrame(step);
     });
 
+    if (this.playerMode) this.setPlayerMode(false);
+    this.renderer.dynamicInstanceCount = 0;
     this.setVizMode(0);
     this.setRain(false);
     this.setRingSpin(0.0);
     this.applyCameraPreset('vista');
 
-    // Phase 1: Camera Flight + World Radiance Cache Invariance (45 frames)
     if (onProgress) onProgress('Phase 1/4: Camera Flight & Radiance Cache Invariance...');
     const bakesBefore = this.radiance.totalRowBakes;
     this.setAutoOrbit(true);
@@ -318,10 +459,8 @@ export class KryxEngine {
     const p1CacheRebuilds = this.radiance.totalRowBakes - bakesBefore;
     this.setAutoOrbit(false);
 
-    // Phase 2: Causal Wave-Vortex Interference + Active-Region Scissor (36 frames)
     if (onProgress) onProgress('Phase 2/4: Causal Wave-Vortex Stress & GPU Scissor...');
     this.camera.applyPreset('vista', true);
-    // Converge first so Active Scissor engages cleanly
     this.equilibrium.convergenceFrame = this.equilibrium.maxConvergenceFrames;
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2;
@@ -337,7 +476,6 @@ export class KryxEngine {
     const p2AvgScissorPct = (p2ScissorSum / 36) * 100;
     const p2Reflections = this.equilibrium.totalReflections;
 
-    // Phase 3: Zero-Alloc Logic Arena Stress (20,000 Spatial Entities x 100 steps)
     if (onProgress) onProgress('Phase 3/4: SoA Spatial Logic Arena (20,000 Entities)...');
     const arena = new SpatialFieldArena(20000);
     for (let i = 0; i < 20000; i++) {
@@ -348,7 +486,6 @@ export class KryxEngine {
     for (let s = 0; s < 100; s++) arena.step(1 / 60);
     const p3TotalMs = performance.now() - p3Start;
 
-    // Phase 4: Equilibrium Cold Sleep Verification (wait cleanly for convergence + 0% idle suspension)
     if (onProgress) onProgress('Phase 4/4: Cold Equilibrium Convergence & 0% Idle Proof...');
     this.camera.applyPreset('vista', true);
     this.camera.isMoving = false;
@@ -387,11 +524,12 @@ export class KryxEngine {
     const idleDraws = this.profiler.drawCallsThisFrame;
     const rafHalted = this._rafId === null;
 
-    // Restore prior modes (stay calmly resting unless user had rain/orbit on)
+    this.renderer.dynamicInstanceCount = savedDynamicCount;
     this.setVizMode(savedViz);
     this.setRain(savedRain);
     this.setRingSpin(savedRingSpin);
     this.setAutoOrbit(savedAutoOrbit);
+    if (savedPlayerMode) this.setPlayerMode(true);
 
     return {
       gpu: this.renderer.gpuRendererName,
@@ -420,6 +558,8 @@ export class KryxEngine {
 
   dispose() {
     this.stop();
+    this.input.dispose();
+    this.audio.dispose();
     this.renderer.dispose();
   }
 }

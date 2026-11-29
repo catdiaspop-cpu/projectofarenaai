@@ -62,6 +62,15 @@ export function fjordCliffHeight(x, z) {
   return terraced - 2.6;
 }
 
+// Carved stepping-stone causeway slabs leading from the front Sanctuary stairs into the lagoon
+export const CAUSEWAY_SLABS = Object.freeze([
+  { x:  0.00, z: 4.55, hx: 0.96, hz: 0.46, topY: 0.16 },
+  { x: -0.14, z: 5.75, hx: 0.88, hz: 0.44, topY: 0.12 },
+  { x:  0.16, z: 6.95, hx: 0.86, hz: 0.44, topY: 0.10 },
+  { x: -0.10, z: 8.15, hx: 0.84, hz: 0.46, topY: 0.08 },
+  { x:  0.06, z: 9.40, hx: 0.92, hz: 0.50, topY: 0.11 },
+]);
+
 // Submerged Terraced Pool Floor & Carved Flagstone Causeway (exact mirror of WATER_FRAG analytic floor!)
 export function poolFloorHeight(x, z) {
   const r = Math.hypot(x, z);
@@ -242,14 +251,33 @@ export function buildMonolithGeometry() {
     }
   }
 
-  // Four carved basalt sentinel obelisks with burnished bronze crown caps!
+  // Four carved basalt sentinel obelisks crowned with ancient bronze fire-braziers!
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
       const px = sx * 2.38, pz = sz * 2.38;
-      b.addBeveledBox(px, 0.94, pz, 0.25, 0.78, 0.25, 0.034, MATERIAL_IDS.BASALT, { baseAO: 0.42, topAO: 0.96 });
-      // Bronze crown trim catching golden rim-light
-      b.addBeveledBox(px, 1.74, pz, 0.22, 0.055, 0.22, 0.016, MATERIAL_IDS.BRONZE_GOLD, { baseAO: 0.72, topAO: 1.0, uvScale: 1.2 });
+      // Stepped pedestal base + tapered shaft
+      b.addBeveledBox(px, 0.42, pz, 0.31, 0.16, 0.31, 0.025, MATERIAL_IDS.BASALT, { baseAO: 0.36, topAO: 0.78 });
+      b.addBeveledBox(px, 1.06, pz, 0.24, 0.66, 0.24, 0.032, MATERIAL_IDS.BASALT, { baseAO: 0.48, topAO: 0.96 });
+      // Burnished bronze brazier cradle + glowing molten ember core (partId = 5.0 -> fiery glow!)
+      b.addBeveledBox(px, 1.75, pz, 0.23, 0.055, 0.23, 0.016, MATERIAL_IDS.BRONZE_GOLD, { baseAO: 0.72, topAO: 1.0, uvScale: 1.2 });
+      b.addCylinder(px, 1.85, pz, 0.17, 0.23, 0.13, 8, MATERIAL_IDS.BRONZE_GOLD, { baseAO: 0.65, topAO: 0.98 });
+      b.addSphere(px, 1.92, pz, 0.13, 0.09, 0.13, 6, 10, MATERIAL_IDS.BRONZE_GOLD, { partId: 5.0, baseAO: 1.0, topAO: 1.0 });
     }
+  }
+
+  // Structural carved plinth buttresses anchoring the twin monolith arch legs into the dais
+  for (const side of [-1, 1]) {
+    b.addBeveledBox(side * 2.32, 0.92, 0.0, 0.58, 0.38, 0.80, 0.042, MATERIAL_IDS.BASALT, { baseAO: 0.38, topAO: 0.92 });
+    b.addBeveledBox(side * 2.75, 0.56, 0.0, 0.34, 0.28, 0.52, 0.035, MATERIAL_IDS.TRAVERTINE, { baseAO: 0.42, topAO: 0.94 });
+  }
+
+  // Carved Stepping-Stone Causeway Slabs leading from front stairs across the shallow tidal pool!
+  for (let i = 0; i < CAUSEWAY_SLABS.length; i++) {
+    const s = CAUSEWAY_SLABS[i];
+    b.addBeveledBox(s.x, s.topY - 0.22, s.z, s.hx, 0.22, s.hz, 0.032, i % 2 === 0 ? MATERIAL_IDS.TRAVERTINE : MATERIAL_IDS.BASALT, {
+      baseAO: 0.34,
+      topAO: 0.94,
+    });
   }
 
   // Twin Swept Carved Voussoir Catenary Arch Blades (with architectural courses & continuous UVs!)
@@ -634,6 +662,131 @@ export function buildWaterGeometry() {
 }
 
 /**
+ * Exact 3D Walkable Surface & Solid Obstacle Collider for the Sanctuary World.
+ * Zero allocations during gameplay queries; lets characters walk stairs, dais, causeway,
+ * climb basalt columns, wade in shallow water, and collide cleanly with monolith legs & obelisks.
+ */
+export function createSanctuaryCollider(basaltColumns = []) {
+  // Static cylindrical solid blockers: [x, z, radius, maxHeight]
+  const pillars = [
+    // Twin monolith arch leg bases
+    [-2.30,  0.00, 0.72, 8.6],
+    [ 2.30,  0.00, 0.72, 8.6],
+    // Four sentinel obelisk braziers
+    [-2.38, -2.38, 0.36, 2.0],
+    [ 2.38, -2.38, 0.36, 2.0],
+    [-2.38,  2.38, 0.36, 2.0],
+    [ 2.38,  2.38, 0.36, 2.0],
+  ];
+
+  function sampleFloorHeight(x, z, footY = 0.0) {
+    let h = poolFloorHeight(x, z);
+    const r = Math.hypot(x, z);
+
+    // 1. Central Sanctuary Plinth + Dais + Recessed Mirror Bowl
+    if (r < 3.84) {
+      if (r < 1.50) {
+        h = Math.max(h, 0.57);
+      } else if (r < 2.94) {
+        h = Math.max(h, 0.72);
+      } else {
+        h = Math.max(h, 0.29);
+      }
+    }
+
+    // 2. Smooth front & back ceremonial stairs ramps
+    if (Math.abs(x) < 1.06 && Math.abs(z) >= 2.25 && Math.abs(z) <= 3.92) {
+      const az = Math.abs(z);
+      const t = clamp((3.90 - az) / (3.90 - 2.35), 0.0, 1.0);
+      h = Math.max(h, 0.14 + t * (0.72 - 0.14));
+    }
+
+    // 3. Stepping-stone causeway slabs
+    for (let i = 0; i < CAUSEWAY_SLABS.length; i++) {
+      const s = CAUSEWAY_SLABS[i];
+      if (Math.abs(x - s.x) <= s.hx + 0.12 && Math.abs(z - s.z) <= s.hz + 0.12) {
+        h = Math.max(h, s.topY);
+      }
+    }
+
+    // 4. Climbable hexagonal basalt columns (only step up onto columns within step-up/jump reach!)
+    const maxStep = footY + 0.62;
+    for (let i = 0; i < basaltColumns.length; i++) {
+      const col = basaltColumns[i];
+      const dx = x - col.cx;
+      const dz = z - col.cz;
+      const d = Math.hypot(dx, dz);
+      if (d <= col.radius * 0.96) {
+        const topHere = col.colTop + (dx / col.radius) * col.tiltX + (dz / col.radius) * col.tiltZ;
+        if (topHere <= maxStep) {
+          h = Math.max(h, topHere);
+        }
+      }
+    }
+
+    // 5. Outer tectonic fjord cliffs (keeps player smoothly inside the caldera!)
+    if (r > 16.5) {
+      const fh = fjordCliffHeight(x, z);
+      if (fh > h) h = fh;
+    }
+
+    return h;
+  }
+
+  function resolveHorizontal(pos, radius = 0.32) {
+    const px = pos[0], py = pos[1], pz = pos[2];
+    let nx = px, nz = pz;
+
+    // Push out of monolith arch legs & obelisks
+    for (let i = 0; i < pillars.length; i++) {
+      const p = pillars[i];
+      if (py > p[3]) continue;
+      const dx = nx - p[0], dz = nz - p[1];
+      const minD = p[2] + radius;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < minD * minD && d2 > 1e-8) {
+        const d = Math.sqrt(d2);
+        const push = (minD - d) / d;
+        nx += dx * push;
+        nz += dz * push;
+      }
+    }
+
+    // Push out of tall basalt columns whose top is above step-up height
+    for (let i = 0; i < basaltColumns.length; i++) {
+      const col = basaltColumns[i];
+      if (col.colTop <= py + 0.62) continue;
+      const dx = nx - col.cx, dz = nz - col.cz;
+      const minD = col.radius * 0.94 + radius;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < minD * minD && d2 > 1e-8) {
+        const d = Math.sqrt(d2);
+        const push = (minD - d) / d;
+        nx += dx * push;
+        nz += dz * push;
+      }
+    }
+
+    // Keep player inside navigable Sanctuary lagoon (r <= 17.5 m)
+    const r = Math.hypot(nx, nz);
+    if (r > 17.5) {
+      const s = 17.5 / r;
+      nx *= s;
+      nz *= s;
+    }
+
+    pos[0] = nx;
+    pos[2] = nz;
+  }
+
+  return {
+    columns: basaltColumns,
+    sampleFloorHeight,
+    resolveHorizontal,
+  };
+}
+
+/**
  * Compile the entire 524-byte SceneDNA into living GPU-native Field Atoms!
  */
 export function compileSceneFieldAtoms() {
@@ -650,6 +803,7 @@ export function compileSceneFieldAtoms() {
   const floraInstances = buildFloraInstances(basaltInstances.columns);
   const motes = buildMoteInstances();
   const water = buildWaterGeometry();
+  const collider = createSanctuaryCollider(basaltInstances.columns);
 
   const totalTriangles =
     Math.floor(hexTemplate.indexCount / 3) * basaltInstances.count +
@@ -688,6 +842,7 @@ export function compileSceneFieldAtoms() {
     floraInstances,
     motes,
     water,
+    collider,
     totalTriangles,
     gpuBytes,
     stats: {

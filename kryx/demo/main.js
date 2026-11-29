@@ -1,15 +1,37 @@
-// KRYX Interactive Showcase & Live GPU Laboratory ("Obsidian Tide Sanctuary")
+// KRYX v0.5 Interactive Showcase, Playable Pilgrim Quest & Live GPU Laboratory
+// Demonstrates: Photoreal Zero-Flush Single-Pass + Mobile Virtual Joystick + KryxGame SDK + Procedural Audio
 
 import {
   KryxEngine,
+  KryxGame,
+  registerKryxElements,
   CAMERA_PRESETS,
   VIZ_MODES,
   ENGINE_STATES,
 } from '../src/index.js';
 
+// Register declarative <kryx-viewport> HTML Web Components globally
+registerKryxElements();
+
 const canvas = document.getElementById('kryx-canvas');
 const hud = document.getElementById('hud');
 const btnShowHud = document.getElementById('btn-show-hud');
+
+// Playable Character & Quest Overlay refs
+const gameOverlay = document.getElementById('game-overlay');
+const questText = document.getElementById('quest-text');
+const questScore = document.getElementById('quest-score');
+const questToast = document.getElementById('quest-toast');
+const btnResetQuest = document.getElementById('btn-reset-quest');
+const btnPlayMode = document.getElementById('btn-play-mode');
+const tgPlayer = document.getElementById('tg-player');
+const tgAudio = document.getElementById('tg-audio');
+
+const stickZone = document.getElementById('touch-stick-zone');
+const stickKnob = document.getElementById('stick-knob');
+const btnActJump = document.getElementById('btn-act-jump');
+const btnActPulse = document.getElementById('btn-act-pulse');
+const btnActSprint = document.getElementById('btn-act-sprint');
 
 // Telemetry DOM refs
 const elStatePill = document.getElementById('state-pill');
@@ -49,6 +71,14 @@ const btnHideHud = document.getElementById('btn-hide-hud');
 const presetContainer = document.getElementById('preset-buttons');
 const vizContainer = document.getElementById('viz-buttons');
 
+let toastTimer = null;
+function showToast(msg) {
+  questToast.textContent = msg;
+  questToast.classList.add('visible');
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => questToast.classList.remove('visible'), 2800);
+}
+
 function showFatalError(msg) {
   const box = document.getElementById('fallback-error');
   const txt = document.getElementById('fallback-msg');
@@ -63,7 +93,7 @@ function updateTelemetryUI(p) {
     elStateLabel.textContent = 'COLD SLEEP · 0%';
   } else if (p.state === ENGINE_STATES.ACTIVE_MOTION) {
     elStatePill.classList.add('motion');
-    elStateLabel.textContent = 'FIELD ATOMS';
+    elStateLabel.textContent = engine && engine.playerMode ? 'PLAY · 1-PASS' : 'FIELD ATOMS';
   } else if (p.state === ENGINE_STATES.ACTIVE_SCISSOR) {
     elStatePill.classList.add('scissor');
     elStateLabel.textContent = `SCISSOR ${Math.round(p.scissorCoveragePct)}%`;
@@ -93,20 +123,81 @@ function updateTelemetryUI(p) {
 }
 
 let engine;
+let game;
+let sprintToggled = false;
+
+function syncPlayerModeUI(active) {
+  document.body.classList.toggle('player-mode', active);
+  gameOverlay.classList.toggle('active', active);
+  btnPlayMode.classList.toggle('active', active);
+  btnPlayMode.textContent = active ? '📷 Камера (P)' : '▶ Играть (Пилигрим)';
+  tgPlayer.classList.toggle('active', active);
+  tgPlayer.textContent = active ? '📷 Камера (P)' : '▶ Игрок (P)';
+  if (active && window.innerWidth < 960) {
+    inspector.classList.add('collapsed');
+    inspectorToggle.textContent = 'Открыть';
+  }
+}
+
+function updateQuestUI() {
+  if (!game) return;
+  const total = game.collectibles.length;
+  questText.textContent = `Руны Святилища: ${game.collectedCount} / ${total}`;
+  questScore.textContent = `${game.score} очк.`;
+}
+
 try {
-  // Default to Eco Cold on small mobile screens, Balanced on desktop
   const defaultQuality = window.innerWidth < 760 ? 0 : 1;
   engine = new KryxEngine(canvas, {
     quality: defaultQuality,
+    playerMode: false,
     onTelemetry: updateTelemetryUI,
+    onPlayerModeChange: syncPlayerModeUI,
   });
 
-  // Sync quality UI buttons
+  // Build Sanctuary Rune Relics Mini-Game via KRYX Game SDK!
+  game = new KryxGame(engine);
+  const RELIC_SPOTS = [
+    { id: 'causeway-south', x:  0.0, y: 0.72, z:  5.4, points: 100 },
+    { id: 'sanctum-altar',  x:  0.0, y: 1.48, z:  0.0, points: 200 },
+    { id: 'brazier-east',   x:  4.6, y: 0.76, z:  1.6, points: 120 },
+    { id: 'brazier-west',   x: -4.6, y: 0.76, z:  1.6, points: 120 },
+    { id: 'basalt-north',   x:  2.8, y: 0.88, z: -4.6, points: 150 },
+    { id: 'shore-arch',     x: -3.2, y: 0.75, z: -4.4, points: 150 },
+  ];
+  RELIC_SPOTS.forEach((r) => game.addCollectible(r));
+
+  // Add an interactive trigger under the Grand Monolith Arch
+  game.addTrigger({
+    id: 'arch-sanctum',
+    x: 0, y: 1.0, z: 0, radius: 1.85,
+    onEnter: () => {
+      engine.dropStoneAtWorld(0.0, 2.2, 0.45);
+      showToast('✦ Вы вошли под Арку Святилища!');
+    },
+  });
+
+  game.events.on('collectible:pickup', ({ collected, total, score }) => {
+    updateQuestUI();
+    showToast(`◆ Руна найдена (${collected}/${total}) · +${score} очк.`);
+  });
+  game.events.on('quest:complete', ({ score }) => {
+    updateQuestUI();
+    showToast(`✦ Все 6 рун собраны! Итог: ${score} очк.`);
+  });
+  game.events.on('reset', () => {
+    updateQuestUI();
+    showToast('↻ Руны Святилища восстановлены!');
+  });
+  updateQuestUI();
+
+  // Keep dynamic relics invisible in Free Showcase Mode until Play starts so Cold Sleep reaches 0%!
+  engine.renderer.dynamicInstanceCount = 0;
+
   document.querySelectorAll('#quality-group .seg-btn').forEach((btn) => {
     btn.classList.toggle('active', Number(btn.dataset.quality) === defaultQuality);
   });
 
-  // Collapse inspector by default on small viewports
   if (window.innerWidth < 900) {
     inspector.classList.add('collapsed');
     inspectorToggle.textContent = 'Открыть';
@@ -114,17 +205,139 @@ try {
 
   engine.start();
 
-  // Launch one graceful welcome stone ripple right across the sanctuary pool!
-  // It will reflect off the carved monolith plinth, shrink its GPU Scissor box, and smoothly enter COLD SLEEP.
+  // Graceful welcome wave pulse across the sanctuary pool
   setTimeout(() => {
-    if (engine) engine.dropStoneAtWorld(1.8, 5.1, 0.95);
+    if (engine && !engine.playerMode) engine.dropStoneAtWorld(1.8, 5.1, 0.95);
   }, 420);
 } catch (err) {
   showFatalError(err?.message || 'Не удалось инициализировать WebGL2 контекст KRYX.');
   throw err;
 }
 
-// Build Camera Preset Buttons
+function togglePlayMode() {
+  const next = !engine.playerMode;
+  if (next) {
+    // Restore remaining collectibles visibly in Play Mode
+    game._syncDynamicGpu(game.elapsedTime);
+    if (!engine.audio.enabled) {
+      // Unlock procedural audio on user click when entering Play Mode
+      if (engine.audio.enable()) {
+        tgAudio.classList.add('active');
+        tgAudio.textContent = '🔊 Звук';
+      }
+    }
+    showToast('▶ Пилигрим активен! Идите к сияющим рунам');
+  } else {
+    // Hide dynamic spinning relics in Showcase mode so Cold Sleep reaches 0% GPU/CPU
+    engine.renderer.dynamicInstanceCount = 0;
+  }
+  engine.setPlayerMode(next);
+}
+
+btnPlayMode.addEventListener('click', togglePlayMode);
+tgPlayer.addEventListener('click', togglePlayMode);
+
+tgAudio.addEventListener('click', () => {
+  const on = engine.audio.toggle();
+  tgAudio.classList.toggle('active', on);
+  tgAudio.textContent = on ? '🔊 Звук' : '🔇 Звук';
+});
+
+btnResetQuest.addEventListener('click', () => {
+  game.resetCollectibles();
+});
+
+// ============================================================================
+// Multi-Touch Mobile Virtual Thumbstick & Action Buttons
+// ============================================================================
+let stickPointerId = null;
+let stickCenterX = 0;
+let stickCenterY = 0;
+const STICK_MAX_R = 42;
+
+function updateStickFromEvent(e) {
+  const dx = e.clientX - stickCenterX;
+  const dy = e.clientY - stickCenterY;
+  const dist = Math.hypot(dx, dy);
+  const clamped = Math.min(dist, STICK_MAX_R);
+  const nx = dist > 0.001 ? (dx / dist) * (clamped / STICK_MAX_R) : 0;
+  const ny = dist > 0.001 ? (dy / dist) * (clamped / STICK_MAX_R) : 0;
+
+  stickKnob.style.transform = `translate3d(${(nx * STICK_MAX_R).toFixed(1)}px, ${(ny * STICK_MAX_R).toFixed(1)}px, 0)`;
+  // Screen Y down -> negative forward
+  engine.setVirtualStick(nx, -ny);
+  // Auto-sprint if pushed past 90% radius OR sprint toggle active
+  engine.setVirtualButton('sprint', sprintToggled || (clamped / STICK_MAX_R) > 0.9);
+}
+
+function resetStick() {
+  stickPointerId = null;
+  stickKnob.style.transform = 'translate3d(0, 0, 0)';
+  engine.setVirtualStick(0, 0);
+  engine.setVirtualButton('sprint', sprintToggled);
+}
+
+stickZone.addEventListener('pointerdown', (e) => {
+  e.stopPropagation();
+  e.preventDefault();
+  stickZone.setPointerCapture(e.pointerId);
+  stickPointerId = e.pointerId;
+  const rect = stickZone.getBoundingClientRect();
+  stickCenterX = rect.left + rect.width * 0.5;
+  stickCenterY = rect.top + rect.height * 0.5;
+  updateStickFromEvent(e);
+});
+
+stickZone.addEventListener('pointermove', (e) => {
+  if (e.pointerId !== stickPointerId) return;
+  e.stopPropagation();
+  e.preventDefault();
+  updateStickFromEvent(e);
+});
+
+stickZone.addEventListener('pointerup', (e) => {
+  if (e.pointerId !== stickPointerId) return;
+  e.stopPropagation();
+  resetStick();
+});
+
+stickZone.addEventListener('pointercancel', (e) => {
+  if (e.pointerId !== stickPointerId) return;
+  resetStick();
+});
+
+function bindTouchHoldButton(btn, actionName, onTap = null) {
+  btn.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    e.preventDefault();
+    btn.setPointerCapture(e.pointerId);
+    btn.classList.add('pressed');
+    if (actionName) engine.setVirtualButton(actionName, true);
+    if (onTap) onTap();
+  });
+  const release = (e) => {
+    e.stopPropagation();
+    btn.classList.remove('pressed');
+    if (actionName) engine.setVirtualButton(actionName, false);
+  };
+  btn.addEventListener('pointerup', release);
+  btn.addEventListener('pointercancel', release);
+}
+
+bindTouchHoldButton(btnActJump, 'jump');
+bindTouchHoldButton(btnActPulse, null, () => engine.triggerPlayerPulse());
+
+btnActSprint.addEventListener('pointerdown', (e) => {
+  e.stopPropagation();
+  e.preventDefault();
+  sprintToggled = !sprintToggled;
+  btnActSprint.classList.toggle('active', sprintToggled);
+  engine.setVirtualButton('sprint', sprintToggled);
+});
+
+// ============================================================================
+// Camera Presets, X-Ray Modes, Sliders, Toggles & Live GPU Benchmark
+// ============================================================================
 const presetLabels = ['1 Вид', '2 Базальт σ', '3 Каустика', '4 Корона', '5 Фьорд'];
 CAMERA_PRESETS.forEach((preset, idx) => {
   const btn = document.createElement('button');
@@ -134,13 +347,15 @@ CAMERA_PRESETS.forEach((preset, idx) => {
   btn.textContent = presetLabels[idx] || preset.name;
   btn.title = preset.name;
   btn.addEventListener('click', () => {
+    if (engine.playerMode) {
+      engine.renderer.dynamicInstanceCount = 0;
+    }
     engine.applyCameraPreset(preset.id);
     presetContainer.querySelectorAll('.dock-btn').forEach((b) => b.classList.toggle('active', b === btn));
   });
   presetContainer.appendChild(btn);
 });
 
-// Build X-Ray Diagnostic Mode Buttons
 VIZ_MODES.forEach((mode, idx) => {
   const btn = document.createElement('button');
   btn.type = 'button';
@@ -155,7 +370,6 @@ VIZ_MODES.forEach((mode, idx) => {
   vizContainer.appendChild(btn);
 });
 
-// Quality segmented buttons
 document.querySelectorAll('#quality-group .seg-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
     const q = Number(btn.dataset.quality);
@@ -164,7 +378,6 @@ document.querySelectorAll('#quality-group .seg-btn').forEach((btn) => {
   });
 });
 
-// Sliders (live progressive 3D World Radiance Cache rebuild!)
 function syncSun() {
   const el = Number(slSunEl.value);
   const az = Number(slSunAz.value);
@@ -187,7 +400,6 @@ slExp.addEventListener('input', () => {
   engine.setAtmosphere({ exposure: v });
 });
 
-// Feature Toggles
 tgReproj.addEventListener('click', () => {
   const next = !tgReproj.classList.contains('active');
   tgReproj.classList.toggle('active', next);
@@ -197,6 +409,7 @@ tgReproj.addEventListener('click', () => {
 tgOrbit.addEventListener('click', () => {
   const next = !tgOrbit.classList.contains('active');
   tgOrbit.classList.toggle('active', next);
+  if (next && engine.playerMode) engine.renderer.dynamicInstanceCount = 0;
   engine.setAutoOrbit(next);
 });
 
@@ -212,7 +425,6 @@ tgRing.addEventListener('click', () => {
   engine.setRingSpin(next ? 0.55 : 0.0);
 });
 
-// Quick Actions
 btnDropStone.addEventListener('click', () => {
   const a = Math.random() * Math.PI * 2;
   const r = 4.3 + Math.random() * 2.8;
@@ -220,19 +432,21 @@ btnDropStone.addEventListener('click', () => {
 });
 
 btnSleep.addEventListener('click', () => {
+  if (engine.playerMode) {
+    engine.renderer.dynamicInstanceCount = 0;
+    engine.setPlayerMode(false);
+  }
   tgOrbit.classList.remove('active');
   tgRain.classList.remove('active');
   tgRing.classList.remove('active');
   engine.restoreCalmEquilibrium();
 });
 
-// Inspector collapse
 inspectorHeader.addEventListener('click', () => {
   const collapsed = inspector.classList.toggle('collapsed');
   inspectorToggle.textContent = collapsed ? 'Открыть' : 'Свернуть';
 });
 
-// HUD visibility toggle
 function toggleHud(forceVisible = null) {
   const hide = forceVisible === null ? !hud.classList.contains('hidden') : !forceVisible;
   hud.classList.toggle('hidden', hide);
@@ -241,18 +455,16 @@ function toggleHud(forceVisible = null) {
 btnHideHud.addEventListener('click', () => toggleHud(false));
 btnShowHud.addEventListener('click', () => toggleHud(true));
 
-// In-Browser Live GPU & Memory Benchmark
 btnBench.addEventListener('click', async () => {
   btnBench.disabled = true;
   benchResults.classList.add('visible');
-  benchResults.innerHTML = '<div>Подготовка бенчмарка KRYX...</div>';
+  benchResults.innerHTML = '<div>Подготовка бенчмарка KRYX v0.5...</div>';
 
   try {
     const res = await engine.runLiveBenchmark((stage) => {
       benchResults.innerHTML = `<div style="color:#47e6ff">${stage}</div>`;
     });
 
-    // Reset toggle chip states cleanly after benchmark restores calm
     tgOrbit.classList.remove('active');
     tgRain.classList.remove('active');
     tgRing.classList.remove('active');
@@ -276,10 +488,10 @@ btnBench.addEventListener('click', async () => {
   }
 });
 
-// ---- Pointer, Touch, Wheel & Keyboard Interactions ----
+// ============================================================================
+// Canvas Pointer / Touch Camera Look / Pinch Zoom / Water Stone Drop
+// ============================================================================
 const activePointers = new Map();
-let dragOriginX = 0;
-let dragOriginY = 0;
 let lastX = 0;
 let lastY = 0;
 let pointerMovedDist = 0;
@@ -293,10 +505,10 @@ canvas.addEventListener('pointerdown', (e) => {
   activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
   if (activePointers.size === 1) {
-    dragOriginX = lastX = e.clientX;
-    dragOriginY = lastY = e.clientY;
+    lastX = e.clientX;
+    lastY = e.clientY;
     pointerMovedDist = 0;
-    isPanning = e.button === 2 || e.button === 1 || e.shiftKey;
+    isPanning = !engine.playerMode && (e.button === 2 || e.button === 1 || e.shiftKey);
   } else if (activePointers.size === 2) {
     const pts = [...activePointers.values()];
     prevPinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
@@ -327,12 +539,15 @@ canvas.addEventListener('pointermove', (e) => {
   pointerMovedDist += Math.hypot(dx, dy);
 
   if (pointerMovedDist >= 4) {
-    if (isPanning) {
+    if (engine.playerMode) {
+      engine.addVirtualLook(-dx * 0.0062, dy * 0.0046);
+    } else if (isPanning) {
       engine.camera.pan(-dx, dy);
+      engine.wake();
     } else {
       engine.camera.orbit(-dx * 0.0055, dy * 0.0045);
+      engine.wake();
     }
-    engine.wake();
   }
 });
 
@@ -340,7 +555,7 @@ canvas.addEventListener('pointerup', (e) => {
   const wasSingleClick = activePointers.size === 1 && pointerMovedDist < 6 && e.button === 0;
   activePointers.delete(e.pointerId);
 
-  if (wasSingleClick) {
+  if (wasSingleClick && !engine.playerMode) {
     const rect = canvas.getBoundingClientRect();
     const nx = (e.clientX - rect.left) / Math.max(rect.width, 1);
     const ny = (e.clientY - rect.top) / Math.max(rect.height, 1);
@@ -362,11 +577,15 @@ canvas.addEventListener('wheel', (e) => {
 window.addEventListener('keydown', (e) => {
   if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
 
+  if (e.code === 'KeyP') {
+    togglePlayMode();
+    return;
+  }
   if (e.code === 'KeyH') {
     toggleHud();
     return;
   }
-  if (e.code === 'Space') {
+  if (e.code === 'Space' && !engine.playerMode) {
     e.preventDefault();
     btnDropStone.click();
     return;
@@ -375,6 +594,7 @@ window.addEventListener('keydown', (e) => {
     const idx = Number(e.key) - 1;
     const preset = CAMERA_PRESETS[idx];
     if (preset) {
+      if (engine.playerMode) engine.renderer.dynamicInstanceCount = 0;
       engine.applyCameraPreset(preset.id);
       presetContainer.querySelectorAll('.dock-btn').forEach((b, bi) => b.classList.toggle('active', bi === idx));
     }

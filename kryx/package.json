@@ -1,11 +1,21 @@
 {
   "name": "kryx-engine",
-  "version": "0.1.0",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
-  "description": "KRYX — Continuum Field 3D Rendering & Causal Logic Engine",
+  "description": "KRYX v0.5 — Photoreal Zero-Flush Single-Pass 3D Engine & JS/TS/HTML Game SDK",
+  "main": "./src/index.js",
+  "types": "./types/index.d.ts",
   "exports": {
-    ".": "./src/index.js"
+    ".": {
+      "types": "./types/index.d.ts",
+      "import": "./src/index.js"
+    },
+    "./sdk/game": "./src/sdk/game.js",
+    "./sdk/input": "./src/sdk/input.js",
+    "./sdk/audio": "./src/sdk/audio.js",
+    "./sdk/obj-loader": "./src/sdk/obj-loader.js",
+    "./sdk/html": "./src/sdk/html-element.js"
   },
   "scripts": {
     "dev": "node tools/server.mjs",

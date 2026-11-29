@@ -81,6 +81,13 @@ export class MeshBuilder {
     this.pushTri(a, c, d);
   }
 
+  // Ergonomic SDK aliases for external JS/TS developers
+  addVertex(px, py, pz, nx, ny, nz, u = 0, v = 0, matId = 1, contactAO = 1.0, partId = 0.0, edgeHint = 0.0) {
+    return this.pushVertex(px, py, pz, nx, ny, nz, u, v, matId, contactAO, partId, edgeHint);
+  }
+  addTri(a, b, c) { this.pushTri(a, b, c); }
+  addQuad(a, b, c, d) { this.pushQuad(a, b, c, d); }
+
   /**
    * Carved beveled box with continuous world-scale UVs and optional base contact AO darkening.
    */
@@ -356,6 +363,127 @@ export class MeshBuilder {
         this.pushQuad(grid[iz][ix], grid[iz][ix + 1], grid[iz + 1][ix + 1], grid[iz + 1][ix]);
       }
     }
+  }
+
+  /**
+   * Build a UV-mapped smooth sphere / ellipsoid centered at (cx, cy, cz).
+   */
+  addSphere(cx, cy, cz, rx, ry, rz, latSegs = 10, lonSegs = 16, matId = 2, options = {}) {
+    const partId = options.partId ?? 0.0;
+    const baseAO = options.baseAO ?? 0.65;
+    const topAO = options.topAO ?? 1.0;
+    const uvScale = options.uvScale ?? 1.0;
+    const grid = [];
+
+    for (let j = 0; j <= latSegs; j++) {
+      const v = j / latSegs;
+      const phi = v * Math.PI;
+      const sp = Math.sin(phi), cp = Math.cos(phi);
+      const ao = baseAO + (topAO - baseAO) * (0.5 + 0.5 * cp);
+      const row = [];
+      for (let i = 0; i <= lonSegs; i++) {
+        const u = i / lonSegs;
+        const theta = u * TAU;
+        const dx = sp * Math.cos(theta);
+        const dy = cp;
+        const dz = sp * Math.sin(theta);
+        row.push(this.pushVertex(
+          cx + dx * rx, cy + dy * ry, cz + dz * rz,
+          dx / Math.max(rx, 1e-4), dy / Math.max(ry, 1e-4), dz / Math.max(rz, 1e-4),
+          u * uvScale, v * uvScale, matId, ao, partId, 0.25
+        ));
+      }
+      grid.push(row);
+    }
+
+    for (let j = 0; j < latSegs; j++) {
+      for (let i = 0; i < lonSegs; i++) {
+        const a = grid[j][i], b = grid[j][i + 1], c = grid[j + 1][i + 1], d = grid[j + 1][i];
+        if (j > 0) this.pushTri(a, c, b);
+        if (j < latSegs - 1) this.pushTri(a, d, c);
+      }
+    }
+  }
+
+  /**
+   * Build a tapered capped cylinder / pillar / limb segment centered at (cx, cy, cz) with height h.
+   */
+  addCylinder(cx, cy, cz, rBottom, rTop, height, segs = 12, matId = 1, options = {}) {
+    const partId = options.partId ?? 0.0;
+    const baseAO = options.baseAO ?? 0.55;
+    const topAO = options.topAO ?? 1.0;
+    const uvScale = options.uvScale ?? 0.65;
+    const y0 = cy - height * 0.5;
+    const y1 = cy + height * 0.5;
+    const slope = (rBottom - rTop) / Math.max(height, 1e-4);
+
+    const botRing = [];
+    const topRing = [];
+    for (let i = 0; i <= segs; i++) {
+      const f = i / segs;
+      const a = f * TAU;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      const u = f * Math.max(1.0, Math.round(TAU * Math.max(rBottom, rTop) * uvScale));
+      botRing.push(this.pushVertex(cx + ca * rBottom, y0, cz + sa * rBottom, ca, slope, sa, u, 0.0, matId, baseAO, partId, 0.6));
+      topRing.push(this.pushVertex(cx + ca * rTop,    y1, cz + sa * rTop,    ca, slope, sa, u, height * uvScale, matId, topAO, partId, 0.6));
+    }
+    for (let i = 0; i < segs; i++) {
+      this.pushQuad(botRing[i], botRing[i + 1], topRing[i + 1], topRing[i]);
+    }
+
+    if (rTop > 1e-4) {
+      const tc = this.pushVertex(cx, y1, cz, 0, 1, 0, 0.5, 0.5, matId, topAO, partId, 0.0);
+      for (let i = 0; i < segs; i++) {
+        const a0 = (i / segs) * TAU, a1 = ((i + 1) / segs) * TAU;
+        const v0 = this.pushVertex(cx + Math.cos(a0) * rTop, y1, cz + Math.sin(a0) * rTop, 0, 1, 0, 0.5 + 0.5 * Math.cos(a0), 0.5 + 0.5 * Math.sin(a0), matId, topAO, partId, 1.0);
+        const v1 = this.pushVertex(cx + Math.cos(a1) * rTop, y1, cz + Math.sin(a1) * rTop, 0, 1, 0, 0.5 + 0.5 * Math.cos(a1), 0.5 + 0.5 * Math.sin(a1), matId, topAO, partId, 1.0);
+        this.pushTri(tc, v1, v0);
+      }
+    }
+    if (rBottom > 1e-4) {
+      const bc = this.pushVertex(cx, y0, cz, 0, -1, 0, 0.5, 0.5, matId, baseAO, partId, 0.0);
+      for (let i = 0; i < segs; i++) {
+        const a0 = (i / segs) * TAU, a1 = ((i + 1) / segs) * TAU;
+        const v0 = this.pushVertex(cx + Math.cos(a0) * rBottom, y0, cz + Math.sin(a0) * rBottom, 0, -1, 0, 0.5 + 0.5 * Math.cos(a0), 0.5 + 0.5 * Math.sin(a0), matId, baseAO, partId, 1.0);
+        const v1 = this.pushVertex(cx + Math.cos(a1) * rBottom, y0, cz + Math.sin(a1) * rBottom, 0, -1, 0, 0.5 + 0.5 * Math.cos(a1), 0.5 + 0.5 * Math.sin(a1), matId, baseAO, partId, 1.0);
+        this.pushTri(bc, v0, v1);
+      }
+    }
+  }
+
+  /**
+   * Build a cone / spire centered at (cx, cy, cz) with base radius r and height h.
+   */
+  addCone(cx, cy, cz, radius, height, segs = 12, matId = 2, options = {}) {
+    this.addCylinder(cx, cy, cz, radius, 0.002, height, segs, matId, options);
+  }
+
+  /**
+   * Build a flight of stone/wood stairs rising along +Z (or -Z when dirZ < 0).
+   */
+  addStairs(cx, baseY, startZ, width, totalHeight, totalDepth, stepCount = 6, matId = 2, dirZ = 1) {
+    const stepH = totalHeight / stepCount;
+    const stepD = totalDepth / stepCount;
+    for (let i = 0; i < stepCount; i++) {
+      const curH = stepH * (i + 1);
+      const zCenter = startZ + dirZ * (stepD * (i + 0.5));
+      this.addBeveledBox(cx, baseY + curH * 0.5, zCenter, width * 0.5, curH * 0.5, stepD * 0.52, Math.min(0.02, stepH * 0.2), matId, {
+        baseAO: 0.45,
+        topAO: 0.96,
+      });
+    }
+  }
+
+  /**
+   * Translate all currently buffered vertices by (dx, dy, dz).
+   */
+  translate(dx, dy, dz) {
+    for (let i = 0; i < this.verts.length; i += VERTEX_FLOATS) {
+      this.verts[i]     += dx;
+      this.verts[i + 1] += dy;
+      this.verts[i + 2] += dz;
+    }
+    return this;
   }
 
   finish() {
