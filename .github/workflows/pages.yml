@@ -1,9 +1,4 @@
-# Сборка и публикация на GitHub Pages.
-#
-# Главная страница — «НЕ СПИ» (папка game/).
-# Старая логическая игра остаётся доступной по адресу /old/.
-#
-# Pages должен быть включён один раз: Settings → Pages → Source: GitHub Actions.
+# Сборка, проверка шейдеров, бенчмарки и публикация KRYX на GitHub Pages.
 
 name: Pages
 
@@ -31,23 +26,27 @@ jobs:
         with:
           node-version: 20
 
-      # старая игра: комната не должна стать непроходимой
-      - name: Проверить старую игру
-        run: node tests/solvability.mjs
+      - name: Установить dev-зависимости для проверки GLSL (Khronos glslang)
+        working-directory: kryx
+        run: npm ci
 
-      # новая игра: геометрия дома, ввод, меши, мир — всё без браузера
-      - name: Проверить дом и персонажа
-        working-directory: game
+      - name: Запустить юнит-тесты и компиляцию GLSL ES 3.00
+        working-directory: kryx
         run: npm test
 
-      - name: Собрать сайт
-        run: node game/tools/build.mjs
+      - name: Запустить тесты памяти, нагрузки и Cold Sleep
+        working-directory: kryx
+        run: npm run bench
+
+      - name: Собрать KRYX для GitHub Pages
+        working-directory: kryx
+        run: npm run build
 
       - uses: actions/configure-pages@v5
 
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: game/dist
+          path: kryx/dist
 
   deploy:
     needs: build
