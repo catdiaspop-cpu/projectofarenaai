@@ -230,6 +230,9 @@ export class MeshBuilder {
     const uvScale = options.uvScale ?? 0.42;
     const waveAmp = options.waveAmp ?? 0.0;
     const waveFreq = options.waveFreq ?? 0.0;
+    const cx = options.cx ?? 0.0;
+    const cy = options.cy ?? 0.0;
+    const cz = options.cz ?? 0.0;
 
     // Accumulate profile arc-length for distortion-free V coordinates
     const vCoords = [0];
@@ -253,7 +256,7 @@ export class MeshBuilder {
         const r = baseR + (waveAmp ? waveAmp * Math.sin(a * waveFreq) : 0.0);
         const u = frac * uTotal;
         const v = vCoords[pi];
-        row.push(this.pushVertex(ca * r, baseY, sa * r, ca * nr, ny, sa * nr, u, v, matId, ao, partId, edge));
+        row.push(this.pushVertex(cx + ca * r, cy + baseY, cz + sa * r, ca * nr, ny, sa * nr, u, v, matId, ao, partId, edge));
       }
       rings.push(row);
     }
@@ -472,6 +475,388 @@ export class MeshBuilder {
         topAO: 0.96,
       });
     }
+  }
+
+  /**
+   * Sweep a sculpted closed tubular cross-section along an arbitrary 3D polyline `points`.
+   * Supports per-point radii, fluting (`fluteCount`, `fluteAmp`), twist, and end-caps.
+   * Ideal for gnarled tree trunks/branches, curved arch moldings, staffs, tripod legs & scrolls.
+   */
+  addSweptTube(points, radii, radialSegs = 10, matId = 1, options = {}) {
+    const n = points.length;
+    if (n < 2) return this;
+    const partId = options.partId ?? 0.0;
+    const baseAO = options.baseAO ?? 0.58;
+    const topAO = options.topAO ?? 0.96;
+    const uvScale = options.uvScale ?? 0.55;
+    const fluteCount = options.fluteCount ?? 0;
+    const fluteAmp = options.fluteAmp ?? 0.0;
+    const twistRate = options.twistRate ?? 0.0;
+    const capStart = options.capStart !== false;
+    const capEnd = options.capEnd !== false;
+
+    // Parallel-transport frame along the 3D curve so tubes NEVER kink or pinch!
+    const tangents = [];
+    const normals = [];
+    const binormals = [];
+    const dists = [0];
+
+    for (let i = 0; i < n; i++) {
+      const pPrev = points[Math.max(0, i - 1)];
+      const pNext = points[Math.min(n - 1, i + 1)];
+      let tx = pNext[0] - pPrev[0], ty = pNext[1] - pPrev[1], tz = pNext[2] - pPrev[2];
+      const tl = Math.hypot(tx, ty, tz) || 1.0;
+      tx /= tl; ty /= tl; tz /= tl;
+      tangents.push([tx, ty, tz]);
+      if (i > 0) {
+        const d = Math.hypot(
+          points[i][0] - points[i - 1][0],
+          points[i][1] - points[i - 1][1],
+          points[i][2] - points[i - 1][2]
+        );
+        dists.push(dists[i - 1] + d);
+      }
+    }
+
+    // Initial orthonormal normal/binormal
+    const t0 = tangents[0];
+    let ax = Math.abs(t0[1]) < 0.92 ? 0 : 1;
+    let ay = Math.abs(t0[1]) < 0.92 ? 1 : 0;
+    let az = 0;
+    let nx = ay * t0[2] - az * t0[1];
+    let ny = az * t0[0] - ax * t0[2];
+    let nz = ax * t0[1] - ay * t0[0];
+    let nl = Math.hypot(nx, ny, nz) || 1.0;
+    nx /= nl; ny /= nl; nz /= nl;
+    let bx = t0[1] * nz - t0[2] * ny;
+    let by = t0[2] * nx - t0[0] * nz;
+    let bz = t0[0] * ny - t0[1] * nx;
+    normals.push([nx, ny, nz]);
+    binormals.push([bx, by, bz]);
+
+    for (let i = 1; i < n; i++) {
+      const t = tangents[i];
+      const pn = normals[i - 1];
+      const dot = pn[0] * t[0] + pn[1] * t[1] + pn[2] * t[2];
+      let nnx = pn[0] - t[0] * dot;
+      let nny = pn[1] - t[1] * dot;
+      let nnz = pn[2] - t[2] * dot;
+      const nnl = Math.hypot(nnx, nny, nnz);
+      if (nnl > 1e-5) {
+        nnx /= nnl; nny /= nnl; nnz /= nnl;
+      } else {
+        nnx = pn[0]; nny = pn[1]; nnz = pn[2];
+      }
+      const nbx = t[1] * nnz - t[2] * nny;
+      const nby = t[2] * nnx - t[0] * nnz;
+      const nbz = t[0] * nny - t[1] * nnx;
+      normals.push([nnx, nny, nnz]);
+      binormals.push([nbx, nby, nbz]);
+    }
+
+    const rings = [];
+    for (let i = 0; i < n; i++) {
+      const frac = i / (n - 1);
+      const p = points[i];
+      const baseR = typeof radii === 'number' ? radii : (radii[i] ?? radii[radii.length - 1]);
+      const N = normals[i];
+      const B = binormals[i];
+      const ao = baseAO + (topAO - baseAO) * frac;
+      const vCoord = dists[i] * uvScale;
+      const twist = twistRate * frac * TAU;
+      const ring = [];
+      for (let j = 0; j <= radialSegs; j++) {
+        const uFrac = j / radialSegs;
+        const a = uFrac * TAU + twist;
+        const flute = fluteCount > 0 ? (1.0 - fluteAmp * (0.5 + 0.5 * Math.cos(uFrac * TAU * fluteCount))) : 1.0;
+        const r = Math.max(0.002, baseR * flute);
+        const ca = Math.cos(a), sa = Math.sin(a);
+        const rx = N[0] * ca + B[0] * sa;
+        const ry = N[1] * ca + B[1] * sa;
+        const rz = N[2] * ca + B[2] * sa;
+        ring.push(this.pushVertex(
+          p[0] + rx * r, p[1] + ry * r, p[2] + rz * r,
+          rx, ry, rz,
+          uFrac * Math.max(1.0, Math.round(TAU * baseR * uvScale)), vCoord,
+          matId, ao, partId, fluteCount > 0 ? 0.85 : 0.45
+        ));
+      }
+      rings.push(ring);
+    }
+
+    for (let i = 0; i < n - 1; i++) {
+      for (let j = 0; j < radialSegs; j++) {
+        this.pushQuad(rings[i][j], rings[i][j + 1], rings[i + 1][j + 1], rings[i + 1][j]);
+      }
+    }
+
+    if (capStart) {
+      const p = points[0], t = tangents[0], r0 = typeof radii === 'number' ? radii : radii[0];
+      if (r0 > 0.004) {
+        const cIdx = this.pushVertex(p[0], p[1], p[2], -t[0], -t[1], -t[2], 0.5, 0.5, matId, baseAO, partId, 0.2);
+        const N = normals[0], B = binormals[0];
+        for (let j = 0; j < radialSegs; j++) {
+          const a0 = (j / radialSegs) * TAU, a1 = ((j + 1) / radialSegs) * TAU;
+          const v0 = this.pushVertex(p[0] + (N[0] * Math.cos(a0) + B[0] * Math.sin(a0)) * r0, p[1] + (N[1] * Math.cos(a0) + B[1] * Math.sin(a0)) * r0, p[2] + (N[2] * Math.cos(a0) + B[2] * Math.sin(a0)) * r0, -t[0], -t[1], -t[2], 0.5, 0.5, matId, baseAO, partId, 0.8);
+          const v1 = this.pushVertex(p[0] + (N[0] * Math.cos(a1) + B[0] * Math.sin(a1)) * r0, p[1] + (N[1] * Math.cos(a1) + B[1] * Math.sin(a1)) * r0, p[2] + (N[2] * Math.cos(a1) + B[2] * Math.sin(a1)) * r0, -t[0], -t[1], -t[2], 0.5, 0.5, matId, baseAO, partId, 0.8);
+          this.pushTri(cIdx, v1, v0);
+        }
+      }
+    }
+    if (capEnd) {
+      const p = points[n - 1], t = tangents[n - 1], r1 = typeof radii === 'number' ? radii : radii[n - 1];
+      if (r1 > 0.004) {
+        const cIdx = this.pushVertex(p[0], p[1], p[2], t[0], t[1], t[2], 0.5, 0.5, matId, topAO, partId, 0.2);
+        const N = normals[n - 1], B = binormals[n - 1];
+        for (let j = 0; j < radialSegs; j++) {
+          const a0 = (j / radialSegs) * TAU, a1 = ((j + 1) / radialSegs) * TAU;
+          const v0 = this.pushVertex(p[0] + (N[0] * Math.cos(a0) + B[0] * Math.sin(a0)) * r1, p[1] + (N[1] * Math.cos(a0) + B[1] * Math.sin(a0)) * r1, p[2] + (N[2] * Math.cos(a0) + B[2] * Math.sin(a0)) * r1, t[0], t[1], t[2], 0.5, 0.5, matId, topAO, partId, 0.8);
+          const v1 = this.pushVertex(p[0] + (N[0] * Math.cos(a1) + B[0] * Math.sin(a1)) * r1, p[1] + (N[1] * Math.cos(a1) + B[1] * Math.sin(a1)) * r1, p[2] + (N[2] * Math.cos(a1) + B[2] * Math.sin(a1)) * r1, t[0], t[1], t[2], 0.5, 0.5, matId, topAO, partId, 0.8);
+          this.pushTri(cIdx, v0, v1);
+        }
+      }
+    }
+    return this;
+  }
+
+  /**
+   * Sculpt a sharp-ridged cleaved geological boulder using Voronoi fracture planes + terraced strata.
+   * Unlike smooth displaced spheres, produces crisp rock faces, ridges & flat strata ledges!
+   */
+  addSculptedRock(cx, cy, cz, rx, ry, rz, seed = 1.0, matId = 1, options = {}) {
+    const partId = options.partId ?? 0.0;
+    const subdiv = options.subdiv ?? 2; // 2 -> 320 crisp faceted triangles!
+    const uvScale = options.uvScale ?? 0.9;
+
+    // Generate 11 deterministic fracture cleavage planes around the unit sphere
+    const planes = [];
+    for (let k = 0; k < 11; k++) {
+      const u = hash31(seed * 3.1 + k * 7.3, k * 1.9, seed);
+      const v = hash31(k * 5.7, seed * 2.3 + k * 4.1, k * 2.7);
+      const th = u * TAU;
+      const ph = Math.acos(2.0 * v - 1.0);
+      const d = 0.62 + 0.34 * hash31(k * 11.1, seed * 5.3, u + v);
+      planes.push([Math.sin(ph) * Math.cos(th), Math.cos(ph), Math.sin(ph) * Math.sin(th), d]);
+    }
+    // Add flat base cleavage & slight top ledge for grounded coastal boulders
+    planes.push([0, -1, 0, 0.62]);
+    planes.push([0.12, 0.98, -0.1, 0.82]);
+
+    const t = (1.0 + Math.sqrt(5.0)) * 0.5;
+    let pts = [
+      [-1, t, 0], [1, t, 0], [-1, -t, 0], [1, -t, 0],
+      [0, -1, t], [0, 1, t], [0, -1, -t], [0, 1, -t],
+      [t, 0, -1], [t, 0, 1], [-t, 0, -1], [-t, 0, 1],
+    ].map(([x, y, z]) => {
+      const l = Math.hypot(x, y, z);
+      return [x / l, y / l, z / l];
+    });
+
+    let faces = [
+      [0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11],
+      [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8],
+      [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9],
+      [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1],
+    ];
+
+    for (let s = 0; s < subdiv; s++) {
+      const cache = new Map();
+      const mid = (a, b) => {
+        const key = a < b ? `${a}_${b}` : `${b}_${a}`;
+        if (cache.has(key)) return cache.get(key);
+        const pa = pts[a], pb = pts[b];
+        const mx = pa[0] + pb[0], my = pa[1] + pb[1], mz = pa[2] + pb[2];
+        const ml = Math.hypot(mx, my, mz) || 1.0;
+        const idx = pts.length;
+        pts.push([mx / ml, my / ml, mz / ml]);
+        cache.set(key, idx);
+        return idx;
+      };
+      const next = [];
+      for (const [a, b, c] of faces) {
+        const ab = mid(a, b), bc = mid(b, c), ca = mid(c, a);
+        next.push([a, ab, ca], [b, bc, ab], [c, ca, bc], [ab, bc, ca]);
+      }
+      faces = next;
+    }
+
+    // Clip every ray onto the convex intersection of fracture planes + micro-strata stepping!
+    const carved = pts.map(([dx, dy, dz]) => {
+      let rMin = 1.18;
+      for (let k = 0; k < planes.length; k++) {
+        const pl = planes[k];
+        const denom = dx * pl[0] + dy * pl[1] + dz * pl[2];
+        if (denom > 0.15) {
+          const hit = pl[3] / denom;
+          // Smooth-min blend so cleavage ridges stay sharp but watertight
+          if (hit < rMin) rMin = hit + 0.04 * (rMin - hit);
+        }
+      }
+      const strata = 0.045 * Math.sin(dy * 11.5 + seed * 3.0);
+      const ridge = 0.055 * Math.abs(Math.sin(dx * 5.2 + seed) * Math.cos(dz * 4.8 - seed));
+      const rr = Math.max(0.42, rMin + strata + ridge);
+      return [cx + dx * rx * rr, cy + dy * ry * rr, cz + dz * rz * rr];
+    });
+
+    // Emit crisp faceted triangles with sharp cleavage normals (blended slightly with radial for rim catch)
+    for (const [ia, ib, ic] of faces) {
+      const a = carved[ia], b = carved[ib], c = carved[ic];
+      const e1x = b[0] - a[0], e1y = b[1] - a[1], e1z = b[2] - a[2];
+      const e2x = c[0] - a[0], e2y = c[1] - a[1], e2z = c[2] - a[2];
+      let fnx = e1y * e2z - e1z * e2y;
+      let fny = e1z * e2x - e1x * e2z;
+      let fnz = e1x * e2y - e1y * e2x;
+      const fl = Math.hypot(fnx, fny, fnz);
+      if (fl < 1e-8) continue;
+      fnx /= fl; fny /= fl; fnz /= fl;
+
+      const emitV = (p) => {
+        const hFrac = Math.max(0.0, Math.min(1.0, (p[1] - (cy - ry)) / Math.max(2 * ry, 0.2)));
+        const ao = 0.42 + 0.56 * hFrac;
+        const u = (Math.atan2(p[2] - cz, p[0] - cx) / TAU + 0.5) * 2.0 * uvScale;
+        const v = (p[1] - cy) * uvScale;
+        return this.pushVertex(p[0], p[1], p[2], fnx, fny, fnz, u, v, matId, ao, partId, 0.88);
+      };
+      this.pushTri(emitV(a), emitV(b), emitV(c));
+    }
+    return this;
+  }
+
+  /**
+   * Sculpt a flowing pleated cloth mantle / cloak shell with organic vertical folds & flared back hem.
+   */
+  addSculptedCloak(cx, topY, cz, rTop, rBot, height, segU = 22, segV = 8, pleats = 9, flareBack = 0.22, matId = 6, options = {}) {
+    const partId = options.partId ?? 10.0;
+    const baseAO = options.baseAO ?? 0.56;
+    const topAO = options.topAO ?? 0.94;
+    const angleStart = options.angleStart ?? 0.0;
+    const angleSpan = options.angleSpan ?? TAU;
+    const closed = Math.abs(angleSpan - TAU) < 1e-3;
+    const thickness = options.thickness ?? 0.024;
+    const pleatDepth = options.pleatDepth ?? 0.026;
+    const squashZ = options.squashZ ?? 0.82;
+
+    const outer = [];
+    const inner = [];
+
+    for (let iv = 0; iv <= segV; iv++) {
+      const v = iv / segV; // 0 = neck/top, 1 = flared hem
+      const y = topY - v * height;
+      const easeR = rTop + (rBot - rTop) * Math.pow(v, 0.78);
+      const backSweep = flareBack * Math.pow(v, 1.45);
+      const ao = topAO + (baseAO - topAO) * v;
+      const ringO = [];
+      const ringI = [];
+
+      for (let iu = 0; iu <= segU; iu++) {
+        const u = iu / segU;
+        const ang = angleStart + u * angleSpan;
+        const ca = Math.cos(ang), sa = Math.sin(ang);
+        const pleat = Math.sin(ang * pleats + v * 1.4) * pleatDepth * Math.pow(v, 0.85);
+        // Back (-Z when facing +Z) flares outward gracefully like wind-draped wool
+        const backWeight = Math.max(0.0, -sa);
+        const r = easeR + pleat + backSweep * backWeight;
+        const px = cx + ca * r;
+        const pz = cz + sa * r * squashZ - backSweep * 0.55 * backWeight;
+
+        // Slight scalloped hem drop
+        const hemWave = v > 0.85 ? -0.02 * Math.sin(ang * pleats * 0.5) * ((v - 0.85) / 0.15) : 0.0;
+        const nx = ca;
+        const ny = (rBot - rTop) / Math.max(height, 0.1) * 0.45;
+        const nz = sa / Math.max(squashZ, 0.2);
+
+        ringO.push(this.pushVertex(px, y + hemWave, pz, nx, ny, nz, u * 2.0, v * 1.5, matId, ao, partId, 0.4));
+        ringI.push(this.pushVertex(
+          px - ca * thickness, y + hemWave, pz - sa * thickness,
+          -nx, -ny, -nz,
+          u * 2.0, v * 1.5, matId, ao * 0.65, partId, 0.2
+        ));
+      }
+      outer.push(ringO);
+      inner.push(ringI);
+    }
+
+    for (let iv = 0; iv < segV; iv++) {
+      for (let iu = 0; iu < segU; iu++) {
+        this.pushQuad(outer[iv][iu], outer[iv][iu + 1], outer[iv + 1][iu + 1], outer[iv + 1][iu]);
+        this.pushQuad(inner[iv][iu], inner[iv + 1][iu], inner[iv + 1][iu + 1], inner[iv][iu + 1]);
+      }
+    }
+    // Stitch hem rim watertight
+    for (let iu = 0; iu < segU; iu++) {
+      this.pushQuad(outer[segV][iu], outer[segV][iu + 1], inner[segV][iu + 1], inner[segV][iu]);
+      this.pushQuad(inner[0][iu], inner[0][iu + 1], outer[0][iu + 1], outer[0][iu]);
+    }
+    // Stitch open front cape edges watertight when not a 360-degree mantle
+    if (!closed) {
+      for (let iv = 0; iv < segV; iv++) {
+        this.pushQuad(inner[iv][0], outer[iv][0], outer[iv + 1][0], inner[iv + 1][0]);
+        this.pushQuad(outer[iv][segU], inner[iv][segU], inner[iv + 1][segU], outer[iv + 1][segU]);
+      }
+    }
+    return this;
+  }
+
+  /**
+   * Sculpt a monumental classical/Nordic fluted column with stepped plinth, torus base,
+   * entasis fluted shaft, bronze neck collar & flared carved capital!
+   */
+  addFlutedColumn(cx, baseY, cz, radius, height, flutes = 12, matId = 2, options = {}) {
+    const partId = options.partId ?? 0.0;
+    const bronzeMat = options.trimMatId ?? 3;
+    const plinthH = Math.min(0.42, height * 0.11);
+    const capH = Math.min(0.48, height * 0.12);
+    const shaftY0 = baseY + plinthH;
+    const shaftH = Math.max(0.4, height - plinthH - capH);
+
+    // 1. Stepped square plinth + beveled sub-base
+    this.addBeveledBox(cx, baseY + plinthH * 0.35, cz, radius * 1.48, plinthH * 0.35, radius * 1.48, 0.035, matId, {
+      partId, baseAO: 0.42, topAO: 0.85,
+    });
+    this.addBeveledBox(cx, baseY + plinthH * 0.82, cz, radius * 1.24, plinthH * 0.22, radius * 1.24, 0.03, matId, {
+      partId, baseAO: 0.58, topAO: 0.90,
+    });
+
+    // 2. Entasis fluted shaft (slightly swells at 1/3 height, tapers gracefully toward top!)
+    const shaftPts = [];
+    const shaftR = [];
+    const steps = 6;
+    for (let i = 0; i <= steps; i++) {
+      const f = i / steps;
+      shaftPts.push([cx, shaftY0 + f * shaftH, cz]);
+      const entasis = 1.0 + 0.045 * Math.sin(f * PI) - 0.12 * f;
+      shaftR.push(radius * entasis);
+    }
+    this.addSweptTube(shaftPts, shaftR, flutes * 2, matId, {
+      partId, baseAO: 0.62, topAO: 0.95, fluteCount: flutes, fluteAmp: 0.085, capStart: false, capEnd: false,
+    });
+
+    // 3. Torus base collar + bronze neck astragal ring
+    this.addLathe([
+      [radius * 1.02, 0.00, 1, -0.3],
+      [radius * 1.18, 0.07, 1,  0.0],
+      [radius * 1.04, 0.14, 1,  0.4],
+    ], 16, bronzeMat, { cx, cy: shaftY0, cz, partId });
+
+    this.addLathe([
+      [radius * 0.88, 0.00, 1, -0.3],
+      [radius * 1.02, 0.06, 1,  0.0],
+      [radius * 0.88, 0.12, 1,  0.3],
+    ], 16, bronzeMat, { cx, cy: shaftY0 + shaftH - 0.08, cz, partId });
+
+    // 4. Flared carved capital (echinus + heavy abacus slab)
+    const capY = shaftY0 + shaftH;
+    this.addLathe([
+      [radius * 0.88, 0.00,  0.95, -0.3],
+      [radius * 1.14, capH * 0.38, 0.9, -0.2],
+      [radius * 1.32, capH * 0.65, 0.8,  0.4],
+      [radius * 1.28, capH * 0.72, 0.0,  1.0],
+    ], 16, matId, { cx, cy: capY, cz, partId });
+
+    this.addBeveledBox(cx, capY + capH * 0.84, cz, radius * 1.46, capH * 0.18, radius * 1.46, 0.03, matId, {
+      partId, baseAO: 0.65, topAO: 0.98,
+    });
+    return this;
   }
 
   /**

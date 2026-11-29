@@ -431,10 +431,17 @@ void computeAtomWorld(
     p.yz = vRot2(inst1.y) * p.yz; n.yz = vRot2(inst1.y) * n.yz;
     p.xy = vRot2(inst1.z) * p.xy; n.xy = vRot2(inst1.z) * n.xy;
     p.xz = vRot2(inst1.x) * p.xz; n.xz = vRot2(inst1.x) * n.xz;
+    // Gentle coastal breeze sway for high pine canopy boughs (partId = 7.0)
+    if (localMeta.z > 6.5 && localMeta.z < 7.5) {
+      float boughFlex = max(0.0, (localPos.y - 1.4) * 0.25);
+      float gust = sin(time * 1.35 + inst0.x * 0.45 + inst0.z * 0.35 + localPos.y * 0.9) * 0.075 * boughFlex * inst0.w;
+      p.x += gust;
+      p.z += gust * 0.65;
+    }
     worldPos = p + inst0.xyz;
     worldNorm = normalize(n);
     outUv = localUv * (0.7 + inst0.w * 0.7) + vec2(inst1.x, inst1.y);
-    outAO = localMeta.y * inst1.w;
+    outAO = localMeta.y * (localMeta.z > 6.5 ? 0.95 : inst1.w);
   } else if (drawMode == 4) {
     vec3 p = localPos * inst0.w;
     vec3 n = localNorm;
@@ -503,7 +510,19 @@ void computeAtomWorld(
       -n.x * sy + n.z * cy
     ));
   } else {
-    worldPos = localPos;
+    vec3 p = localPos;
+    // Living 3D dancing fire tongues inside the 4 Sanctuary Sentinel Braziers (partId = 6.0!)
+    if (localMeta.z > 5.5 && localMeta.z < 6.5) {
+      float fh = clamp((p.y - 1.86) / 0.56, 0.0, 1.0);
+      float ph = p.x * 1.9 + p.z * 2.3;
+      float lickX = sin(time * 9.2 + ph + fh * 5.2) * 0.048 * fh;
+      float lickZ = cos(time * 11.4 - ph + fh * 4.7) * 0.045 * fh;
+      float stretchY = sin(time * 13.5 + ph) * 0.065 * fh;
+      p.x += lickX;
+      p.z += lickZ;
+      p.y += stretchY;
+    }
+    worldPos = p;
     worldNorm = normalize(localNorm);
   }
 }
@@ -822,15 +841,25 @@ void main() {
       roughness = 0.35;
       albedo = vec3(0.2, 0.04, 0.01);
       emissive = vec3(4.5, 1.55, 0.25) * flick;
+    } else if (partId > 5.5 && partId < 6.5) {
+      // Sculpted 3D Flickering Fire Tongues (incandescent blackbody gradient: white-gold base -> crimson tip!)
+      float fh = clamp((p.y - 1.86) / 0.56, 0.0, 1.0);
+      float flick = 0.88 + 0.24 * sin(time * 12.0 + p.x * 3.1 + p.z * 2.7 + fh * 6.0);
+      metallic = 0.0;
+      roughness = 0.25;
+      albedo = vec3(0.05, 0.01, 0.0);
+      vec3 fireCol = mix(vec3(6.8, 4.6, 1.3), vec3(4.8, 1.35, 0.16), smoothstep(0.05, 0.55, fh));
+      fireCol = mix(fireCol, vec3(2.4, 0.28, 0.04), smoothstep(0.55, 1.0, fh));
+      emissive = fireCol * flick;
     } else if (partId > 15.5) {
-      // Playable Pilgrim's Glowing Runic Lantern Staff Crystal!
+      // Playable Pilgrim's Glowing Runic Lantern Staff Crystal & Visor!
       float pBoost = 1.0 + uPlayerLight.w * 0.55;
       metallic = 0.0;
       roughness = 0.15;
       albedo = vec3(1.0, 0.85, 0.45);
       emissive = vec3(3.8, 2.1, 0.55) * pBoost;
     } else if (partId > 7.5 && partId < 8.5) {
-      // Collectible Glowing Sanctuary Relic Crystal!
+      // Collectible Glowing Sanctuary Relic Crystal & Runestone Inlays!
       metallic = 0.25;
       roughness = 0.10;
       albedo = vec3(0.35, 0.95, 1.0);
@@ -843,29 +872,64 @@ void main() {
       emissive = vec3(1.0, 0.48, 0.10) * ringGlow * (0.95 * max(innerVein, outerVein) + 0.35 * grooveMask * step(rDist, 1.8));
     }
   } else if (matId < 5.5 && matId > 4.5) {
-    // MAT_CLIFF — stratified Nordic volcanic peaks with crisp wind-swept alpine snow couloirs!
-    float snowMask = smoothstep(5.8, 12.6, p.y) * smoothstep(0.54, 0.80, Nsurf.y + (h0 - 0.5) * 0.28);
-    vec3 snowCol = vec3(0.70, 0.76, 0.84);
-    albedo = mix(albedo, snowCol, snowMask * 0.85);
-    roughness = mix(roughness, 0.48, snowMask * 0.72);
+    if (partId > 8.5 && partId < 9.5) {
+      // Gnarled Nordic Coastal Pine Bark (deep warm weathered cedar-pine bark grooves!)
+      float barkNoise = noise2D(vec2(p.x * 5.0 + p.z * 5.0, p.y * 1.4));
+      albedo = mix(vec3(0.085, 0.058, 0.040), vec3(0.165, 0.115, 0.078), barkNoise);
+      // Damp moss climbing the lower shaded trunk base
+      float trunkMoss = (1.0 - smoothstep(0.4, 2.6, p.y)) * smoothstep(0.45, 0.8, macroNoise);
+      albedo = mix(albedo, vec3(0.06, 0.13, 0.04), trunkMoss * 0.55);
+      roughness = 0.92;
+      metallic = 0.0;
+    } else {
+      // MAT_CLIFF — stratified Nordic volcanic peaks with crisp wind-swept alpine snow couloirs!
+      float snowMask = smoothstep(5.8, 12.6, p.y) * smoothstep(0.54, 0.80, Nsurf.y + (h0 - 0.5) * 0.28);
+      vec3 snowCol = vec3(0.70, 0.76, 0.84);
+      albedo = mix(albedo, snowCol, snowMask * 0.85);
+      roughness = mix(roughness, 0.48, snowMask * 0.72);
+    }
   } else if (matId > 5.5 && matId < 6.5) {
-    // MAT_OBSIDIAN — mirror-polished volcanic glass core & character visor
-    albedo = vec3(0.012, 0.018, 0.028);
-    metallic = 0.45;
-    roughness = 0.042;
-    Nsurf = normalize(mix(Ngeom, Nsurf, 0.20));
-    float rimEdge = pow(1.0 - max(dot(Nsurf, V), 0.0), 2.8);
-    emissive = vec3(0.10, 0.55, 0.76) * (0.30 + 0.25 * ringGlow) * rimEdge;
+    if (partId > 9.5 && partId < 10.5) {
+      // Pilgrim's Heavy Woven Nordic Indigo-Slate Wool Cape (tactile fabric, zero plastic sheen!)
+      float weave = noise2D(vUv * 26.0);
+      albedo = mix(vec3(0.036, 0.056, 0.095), vec3(0.072, 0.098, 0.145), weave);
+      metallic = 0.02;
+      roughness = 0.88;
+      Nsurf = normalize(mix(Ngeom, Nsurf, 0.25));
+    } else {
+      // MAT_OBSIDIAN — mirror-polished volcanic glass core & character visor
+      albedo = vec3(0.012, 0.018, 0.028);
+      metallic = 0.45;
+      roughness = 0.042;
+      Nsurf = normalize(mix(Ngeom, Nsurf, 0.20));
+      float rimEdge = pow(1.0 - max(dot(Nsurf, V), 0.0), 2.8);
+      emissive = vec3(0.10, 0.55, 0.76) * (0.30 + 0.25 * ringGlow) * rimEdge;
+    }
   } else if (matId > 6.5) {
-    // MAT_FLORA — Nordic coastal sedge & heather rosettes with backlit golden translucency
-    vec3 baseCol = mix(vec3(0.038, 0.095, 0.026), vec3(0.175, 0.265, 0.058), vMeta.z);
-    baseCol = mix(baseCol, vec3(0.28, 0.23, 0.07), vTint * 0.48 * vMeta.z);
-    albedo = baseCol;
-    roughness = 0.78;
-    Nsurf = Ngeom;
-    cavityAO = 1.0;
-    float backLit = pow(max(dot(-V, sunDir), 0.0), 3.0) * vMeta.z;
-    emissive = sunColorPhysical(sunDir, turbidity) * sunInt * vec3(0.24, 0.34, 0.06) * backLit * 0.42;
+    if (partId > 6.5 && partId < 7.5) {
+      // Sculpted Boreal Nordic Pine Needle Canopy (deep evergreen + sunlit needle grain + subsurface rim!)
+      float needleGrain = noise2D(p.xz * 7.5 + p.y * 4.2);
+      float topLight = smoothstep(-0.35, 0.85, Ngeom.y);
+      vec3 deepPine = vec3(0.022, 0.068, 0.038);
+      vec3 sunlitPine = vec3(0.072, 0.165, 0.068);
+      albedo = mix(deepPine, sunlitPine, clamp(topLight * 0.72 + needleGrain * 0.35, 0.0, 1.0));
+      roughness = 0.86;
+      metallic = 0.0;
+      Nsurf = normalize(Ngeom + vec3(needleGrain - 0.5, 0.15, (macroNoise - 0.5)) * 0.42);
+      cavityAO = 0.65 + 0.35 * topLight;
+      float backLit = pow(max(dot(-V, sunDir), 0.0), 3.2) * (0.35 + 0.65 * topLight);
+      emissive = sunColorPhysical(sunDir, turbidity) * sunInt * vec3(0.14, 0.28, 0.07) * backLit * 0.35;
+    } else {
+      // MAT_FLORA — Nordic coastal arching sword-ferns & heather rosettes with golden translucency
+      vec3 baseCol = mix(vec3(0.035, 0.095, 0.028), vec3(0.165, 0.265, 0.060), vMeta.z);
+      baseCol = mix(baseCol, vec3(0.28, 0.23, 0.07), vTint * 0.45 * vMeta.z);
+      albedo = baseCol;
+      roughness = 0.78;
+      Nsurf = Ngeom;
+      cavityAO = 1.0;
+      float backLit = pow(max(dot(-V, sunDir), 0.0), 3.0) * vMeta.z;
+      emissive = sunColorPhysical(sunDir, turbidity) * sunInt * vec3(0.24, 0.34, 0.06) * backLit * 0.42;
+    }
   }
 
   // ---- Lighting: Persistent 3D GI + 1536^2 Vogel PCF Shadow + Brazier Firelights + Staff Light ----

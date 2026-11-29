@@ -113,8 +113,17 @@ function resolveQualityPreset(q) {
 function buildRelicCrystalTemplate() {
   const b = new MeshBuilder();
   // Faceted floating Nordic Rune Crystal (partId = 8.0 -> glowing cyan-gold crystal emission!)
-  b.addCone(0,  0.22, 0, 0.16, 0.42, 6, MATERIAL_IDS.BRONZE_GOLD, { partId: 8.0, baseAO: 1.0, topAO: 1.0 });
-  b.addCylinder(0, -0.16, 0, 0.002, 0.16, 0.34, 6, MATERIAL_IDS.BRONZE_GOLD, { partId: 8.0, baseAO: 1.0, topAO: 1.0 });
+  b.addCone(0,  0.22, 0, 0.145, 0.42, 6, MATERIAL_IDS.BRONZE_GOLD, { partId: 8.0, baseAO: 1.0, topAO: 1.0 });
+  b.addCylinder(0, -0.16, 0, 0.002, 0.145, 0.34, 6, MATERIAL_IDS.BRONZE_GOLD, { partId: 8.0, baseAO: 1.0, topAO: 1.0 });
+  // Ornate tilted bronze astrolabe halo orbiting the rune crystal!
+  const ringPts = [];
+  const ringR = [];
+  for (let i = 0; i <= 16; i++) {
+    const a = (i / 16) * Math.PI * 2.0;
+    ringPts.push([Math.cos(a) * 0.28, Math.sin(a) * 0.14 + 0.04, Math.sin(a) * 0.24]);
+    ringR.push(0.018);
+  }
+  b.addSweptTube(ringPts, ringR, 6, MATERIAL_IDS.BRONZE_GOLD, { partId: 0.0, capStart: false, capEnd: false, baseAO: 0.9, topAO: 1.0 });
   return b.finish();
 }
 
@@ -386,16 +395,18 @@ export class KryxRenderer {
       relicMesh.vertices.byteLength + relicMesh.indices.byteLength +
       MAX_DYNAMIC_INSTANCES * 32;
 
-    this.meshBasalt   = this._createMeshVao(compiled.hexTemplate, compiled.basaltInstances.data);
-    this.meshMonolith = this._createMeshVao(compiled.monolith);
-    this.meshRings    = this._createMeshVao(compiled.rings);
-    this.meshFjord    = this._createMeshVao(compiled.fjord);
-    this.meshBoulders = this._createMeshVao(compiled.boulderTemplate, compiled.boulderInstances.data);
-    this.meshFlora    = this._createMeshVao(compiled.floraTemplate, compiled.floraInstances.data);
-    this.meshWater    = this._createMeshVao(compiled.water);
-    this.meshMotes    = this._createMoteVao(compiled.motes);
-    this.meshPlayer   = this._createMeshVao(playerMesh);
-    this.meshDynamic  = this._createMeshVao(relicMesh, null, true);
+    this.meshBasalt       = this._createMeshVao(compiled.hexTemplate, compiled.basaltInstances.data);
+    this.meshMonolith     = this._createMeshVao(compiled.monolith);
+    this.meshRings        = this._createMeshVao(compiled.rings);
+    this.meshFjord        = this._createMeshVao(compiled.fjord);
+    this.meshBoulders     = this._createMeshVao(compiled.boulderTemplate, compiled.boulderInstances.data);
+    this.meshFlora        = this._createMeshVao(compiled.floraTemplate, compiled.floraInstances.data);
+    this.meshPineTrunks   = this._createMeshVao(compiled.pineTrunkTemplate, compiled.pineInstances.data);
+    this.meshPineCanopies = this._createMeshVao(compiled.pineCanopyTemplate, compiled.pineInstances.data);
+    this.meshWater        = this._createMeshVao(compiled.water);
+    this.meshMotes        = this._createMoteVao(compiled.motes);
+    this.meshPlayer       = this._createMeshVao(playerMesh);
+    this.meshDynamic      = this._createMeshVao(relicMesh, null, true);
   }
 
   /**
@@ -662,6 +673,8 @@ export class KryxRenderer {
     }
 
     if (this.includeDefaultSanctuary) {
+      gl.uniform1f(progLocs.uTime, time);
+
       gl.uniform1i(progLocs.uDrawMode, 0);
       gl.bindVertexArray(this.meshMonolith.vao);
       gl.drawElements(gl.TRIANGLES, this.meshMonolith.indexCount, this.meshMonolith.indexType, 0);
@@ -685,9 +698,18 @@ export class KryxRenderer {
         draws++;
       }
 
+      if (this.meshPineTrunks.instanceCount > 0) {
+        gl.uniform1i(progLocs.uDrawMode, 3);
+        gl.bindVertexArray(this.meshPineTrunks.vao);
+        gl.drawElementsInstanced(gl.TRIANGLES, this.meshPineTrunks.indexCount, this.meshPineTrunks.indexType, 0, this.meshPineTrunks.instanceCount);
+        draws++;
+        gl.bindVertexArray(this.meshPineCanopies.vao);
+        gl.drawElementsInstanced(gl.TRIANGLES, this.meshPineCanopies.indexCount, this.meshPineCanopies.indexType, 0, this.meshPineCanopies.instanceCount);
+        draws++;
+      }
+
       if (drawFlora && this.meshFlora.instanceCount > 0) {
         gl.uniform1i(progLocs.uDrawMode, 4);
-        gl.uniform1f(progLocs.uTime, time);
         gl.bindVertexArray(this.meshFlora.vao);
         gl.drawElementsInstanced(gl.TRIANGLES, this.meshFlora.indexCount, this.meshFlora.indexType, 0, this.meshFlora.instanceCount);
         draws++;
@@ -1098,6 +1120,8 @@ export class KryxRenderer {
     deleteMesh(this.meshFjord);
     deleteMesh(this.meshBoulders);
     deleteMesh(this.meshFlora);
+    deleteMesh(this.meshPineTrunks);
+    deleteMesh(this.meshPineCanopies);
     deleteMesh(this.meshWater);
     deleteMesh(this.meshMotes);
     deleteMesh(this.meshPlayer);

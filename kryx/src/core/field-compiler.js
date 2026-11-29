@@ -241,43 +241,191 @@ export function buildMonolithGeometry() {
     [2.02, 0.722,-0.4, 0.92, 0.85, 1.0],
   ], 64, MATERIAL_IDS.BRONZE_GOLD, { uvScale: 0.95 });
 
-  // Front (+Z) & Back (-Z) carved monolithic ceremonial stairs with crisp contact AO
+  // Front (+Z) & Back (-Z) carved monolithic ceremonial stairs with sculpted balustrade curbs & finials
   for (const sgn of [1, -1]) {
-    b.addBeveledBox(0, 0.16, sgn * 3.30, 1.08, 0.22, 0.58, 0.032, MATERIAL_IDS.TRAVERTINE, { baseAO: 0.42, topAO: 0.95 });
-    b.addBeveledBox(0, 0.42, sgn * 2.78, 0.94, 0.22, 0.44, 0.032, MATERIAL_IDS.TRAVERTINE, { baseAO: 0.50, topAO: 0.98 });
-    // Carved side stair cheeks
+    b.addBeveledBox(0, 0.14, sgn * 3.38, 1.12, 0.18, 0.56, 0.032, MATERIAL_IDS.TRAVERTINE, { baseAO: 0.40, topAO: 0.95 });
+    b.addBeveledBox(0, 0.36, sgn * 2.94, 1.00, 0.20, 0.44, 0.032, MATERIAL_IDS.TRAVERTINE, { baseAO: 0.46, topAO: 0.96 });
+    b.addBeveledBox(0, 0.56, sgn * 2.54, 0.90, 0.18, 0.36, 0.030, MATERIAL_IDS.TRAVERTINE, { baseAO: 0.52, topAO: 0.98 });
+    // Sculpted curved stone balustrade walls + bronze-capped newel posts flanking the steps
     for (const sx of [-1, 1]) {
-      b.addBeveledBox(sx * 1.12, 0.36, sgn * 3.12, 0.14, 0.38, 0.68, 0.025, MATERIAL_IDS.BASALT, { baseAO: 0.44, topAO: 0.96 });
+      b.addSweptTube(
+        [
+          [sx * 1.14, 0.28, sgn * 3.68],
+          [sx * 1.08, 0.54, sgn * 3.16],
+          [sx * 1.00, 0.80, sgn * 2.54],
+        ],
+        [0.14, 0.15, 0.16],
+        8, MATERIAL_IDS.BASALT, { baseAO: 0.42, topAO: 0.95, fluteCount: 4, fluteAmp: 0.08 }
+      );
+      b.addLathe([
+        [0.14, 0.34, 1.0,  0.0, 0.72, 0.6],
+        [0.18, 0.44, 0.9,  0.3, 0.92, 0.9],
+        [0.11, 0.54, 0.7,  0.7, 0.98, 1.0],
+        [0.01, 0.60, 0.0,  1.0, 1.00, 1.0],
+      ], 12, MATERIAL_IDS.BRONZE_GOLD, { cx: sx * 1.16, cy: 0.0, cz: sgn * 3.72 });
     }
   }
 
-  // Four carved basalt sentinel obelisks crowned with ancient bronze fire-braziers!
+  // Four Ornate Sculpted Sentinel Fire-Braziers: Fluted Columns + Curved Tripod Legs + Chalice + Dancing 3D Flames!
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
       const px = sx * 2.38, pz = sz * 2.38;
-      // Stepped pedestal base + tapered shaft
-      b.addBeveledBox(px, 0.42, pz, 0.31, 0.16, 0.31, 0.025, MATERIAL_IDS.BASALT, { baseAO: 0.36, topAO: 0.78 });
-      b.addBeveledBox(px, 1.06, pz, 0.24, 0.66, 0.24, 0.032, MATERIAL_IDS.BASALT, { baseAO: 0.48, topAO: 0.96 });
-      // Burnished bronze brazier cradle + glowing molten ember core (partId = 5.0 -> fiery glow!)
-      b.addBeveledBox(px, 1.75, pz, 0.23, 0.055, 0.23, 0.016, MATERIAL_IDS.BRONZE_GOLD, { baseAO: 0.72, topAO: 1.0, uvScale: 1.2 });
-      b.addCylinder(px, 1.85, pz, 0.17, 0.23, 0.13, 8, MATERIAL_IDS.BRONZE_GOLD, { baseAO: 0.65, topAO: 0.98 });
-      b.addSphere(px, 1.92, pz, 0.13, 0.09, 0.13, 6, 10, MATERIAL_IDS.BRONZE_GOLD, { partId: 5.0, baseAO: 1.0, topAO: 1.0 });
+      // Fluted carved stone pedestal column
+      b.addFlutedColumn(px, 0.28, pz, 0.22, 1.24, 8, MATERIAL_IDS.BASALT, { trimMatId: MATERIAL_IDS.BRONZE_GOLD });
+
+      // 3 curved bronze tripod legs cradling the brazier chalice
+      for (let leg = 0; leg < 3; leg++) {
+        const la = (leg / 3) * TAU + (sx > 0 ? 0.3 : -0.3);
+        const ca = Math.cos(la), sa = Math.sin(la);
+        b.addSweptTube(
+          [
+            [px + ca * 0.24, 1.50, pz + sa * 0.24],
+            [px + ca * 0.31, 1.66, pz + sa * 0.31],
+            [px + ca * 0.27, 1.82, pz + sa * 0.27],
+            [px + ca * 0.33, 1.90, pz + sa * 0.33],
+          ],
+          [0.032, 0.026, 0.024, 0.018],
+          7, MATERIAL_IDS.BRONZE_GOLD, { baseAO: 0.70, topAO: 1.0 }
+        );
+      }
+
+      // Deep fluted obsidian-and-bronze fire chalice bowl
+      b.addLathe([
+        [0.06, 1.54,  0.8, -0.6, 0.55, 0.5],
+        [0.16, 1.63,  0.9, -0.4, 0.70, 0.6],
+        [0.29, 1.76,  0.96,-0.2, 0.85, 0.8],
+        [0.34, 1.86,  1.0,  0.0, 0.96, 1.0],
+        [0.32, 1.89,  0.2,  0.98,1.00, 1.0],
+        [0.24, 1.80, -0.8,  0.5, 0.80, 0.8],
+        [0.04, 1.76,  0.0,  1.0, 0.90, 0.4],
+      ], 16, MATERIAL_IDS.BRONZE_GOLD, { cx: px, cy: 0.0, cz: pz, waveAmp: 0.012, waveFreq: 8 });
+
+      // Heaped glowing volcanic coal ember bed (partId = 5.0 -> fiery ember core!)
+      b.addSculptedRock(px, 1.84, pz, 0.21, 0.11, 0.21, sx * 3.1 + sz * 5.7, MATERIAL_IDS.BRONZE_GOLD, {
+        partId: 5.0, subdiv: 1,
+      });
+
+      // 5 Sculpted twisting 3D flame tongues animated smoothly in ATOM_VERT (partId = 6.0!)
+      for (let f = 0; f < 5; f++) {
+        const fa = (f / 5) * TAU + sx * 0.7 + sz * 1.1;
+        const fr = f === 0 ? 0.0 : 0.085;
+        const fh = f === 0 ? 0.56 : 0.36 + (f % 2) * 0.10;
+        const fx0 = px + Math.cos(fa) * fr;
+        const fz0 = pz + Math.sin(fa) * fr;
+        b.addSweptTube(
+          [
+            [fx0, 1.86, fz0],
+            [fx0 + Math.cos(fa + 0.8) * 0.04, 1.86 + fh * 0.38, fz0 + Math.sin(fa + 0.8) * 0.04],
+            [fx0 - Math.cos(fa + 0.4) * 0.03, 1.86 + fh * 0.74, fz0 - Math.sin(fa + 0.4) * 0.03],
+            [px + Math.cos(fa + 1.5) * 0.02,  1.86 + fh,        pz + Math.sin(fa + 1.5) * 0.02],
+          ],
+          [f === 0 ? 0.095 : 0.062, f === 0 ? 0.072 : 0.048, 0.028, 0.004],
+          6, MATERIAL_IDS.BRONZE_GOLD, { partId: 6.0, baseAO: 1.0, topAO: 1.0, capStart: false }
+        );
+      }
     }
   }
 
-  // Structural carved plinth buttresses anchoring the twin monolith arch legs into the dais
+  // Monumental Fluted Ceremonial Columns + Curved Gothic/Nordic Flying Buttresses anchoring the Arch!
   for (const side of [-1, 1]) {
-    b.addBeveledBox(side * 2.32, 0.92, 0.0, 0.58, 0.38, 0.80, 0.042, MATERIAL_IDS.BASALT, { baseAO: 0.38, topAO: 0.92 });
-    b.addBeveledBox(side * 2.75, 0.56, 0.0, 0.34, 0.28, 0.52, 0.035, MATERIAL_IDS.TRAVERTINE, { baseAO: 0.42, topAO: 0.94 });
+    // Pair of tall fluted columns framing each arch pier (front & back)
+    b.addFlutedColumn(side * 2.52, 0.70,  0.88, 0.24, 2.75, 10, MATERIAL_IDS.TRAVERTINE);
+    b.addFlutedColumn(side * 2.52, 0.70, -0.88, 0.24, 2.75, 10, MATERIAL_IDS.TRAVERTINE);
+
+    // Sculpted stepped stone pier base & curved outer flying buttress rib
+    b.addBeveledBox(side * 2.34, 0.90, 0.0, 0.62, 0.34, 0.92, 0.045, MATERIAL_IDS.BASALT, { baseAO: 0.38, topAO: 0.92 });
+    b.addSweptTube(
+      [
+        [side * 3.45, 0.26, 0.0],
+        [side * 3.16, 1.18, 0.0],
+        [side * 2.66, 2.15, 0.0],
+        [side * 2.08, 2.95, 0.0],
+      ],
+      [0.34, 0.26, 0.21, 0.17],
+      10, MATERIAL_IDS.TRAVERTINE, { baseAO: 0.44, topAO: 0.96, fluteCount: 6, fluteAmp: 0.06 }
+    );
+    // Engraved burnished bronze spine molding hugging the outer ridge of each arch blade flush to the crown!
+    const spinePts = [];
+    const spineR = [];
+    for (let k = 0; k <= 16; k++) {
+      const t = k / 16;
+      const yRef = 0.62 + t * (8.45 - 0.62);
+      const hNorm = clamp((yRef - 0.65) / 7.80, 0.0, 1.0);
+      const ax = side * (2.26 + (0.50 - 2.26) * Math.pow(hNorm, 1.48));
+      const htx = 0.47 + (0.22 - 0.47) * hNorm;
+      const px = ax + side * (htx - 0.015);
+      const az = -0.25 * Math.sin(hNorm * PI);
+      const crownMaxY = 8.58 - Math.abs(px) * 0.55;
+      const py = 0.62 + t * (crownMaxY - 0.62);
+      spinePts.push([px, py, az]);
+      spineR.push(0.055 - 0.024 * t);
+    }
+    b.addSweptTube(spinePts, spineR, 8, MATERIAL_IDS.BRONZE_GOLD, { baseAO: 0.72, topAO: 1.0 });
   }
 
-  // Carved Stepping-Stone Causeway Slabs leading from front stairs across the shallow tidal pool!
+  // Rugged Chiseled Stepping-Stone Causeway Slabs + Low Bronze-Capped Guide Bollards!
   for (let i = 0; i < CAUSEWAY_SLABS.length; i++) {
     const s = CAUSEWAY_SLABS[i];
-    b.addBeveledBox(s.x, s.topY - 0.22, s.z, s.hx, 0.22, s.hz, 0.032, i % 2 === 0 ? MATERIAL_IDS.TRAVERTINE : MATERIAL_IDS.BASALT, {
-      baseAO: 0.34,
-      topAO: 0.94,
+    // Sculpted chamfered main slab + subtle chiseled foundation stone underneath
+    b.addBeveledBox(s.x, s.topY - 0.14, s.z, s.hx, 0.14, s.hz, 0.042, i % 2 === 0 ? MATERIAL_IDS.TRAVERTINE : MATERIAL_IDS.BASALT, {
+      baseAO: 0.42, topAO: 0.96,
     });
+    b.addSculptedRock(s.x, s.topY - 0.34, s.z, s.hx * 1.08, 0.24, s.hz * 1.08, 12.3 + i * 4.7, MATERIAL_IDS.BASALT, {
+      subdiv: 1,
+    });
+    // Flanking carved bronze edge lanterns on alternating causeway stones
+    if (i === 1 || i === 3) {
+      for (const sgn of [-1, 1]) {
+        const bx = s.x + sgn * (s.hx + 0.18);
+        b.addCylinder(bx, s.topY + 0.18, s.z, 0.09, 0.065, 0.48, 8, MATERIAL_IDS.BASALT, { baseAO: 0.45, topAO: 0.92 });
+        b.addCone(bx, s.topY + 0.50, s.z, 0.095, 0.14, 8, MATERIAL_IDS.BRONZE_GOLD, { baseAO: 0.85, topAO: 1.0 });
+        b.addSphere(bx, s.topY + 0.42, s.z, 0.045, 0.055, 0.045, 6, 8, MATERIAL_IDS.BRONZE_GOLD, { partId: 5.0, baseAO: 1.0, topAO: 1.0 });
+      }
+    }
+  }
+
+  // Sunken Ancient Ruin Columns & Carved Nordic Standing Runestones emerging from the lagoon!
+  const sunkenRuins = [
+    { x: -5.4, z:  2.2, h: 2.35, r: 0.29, tilt:  0.14, kind: 'column' },
+    { x:  5.6, z:  1.9, h: 1.85, r: 0.28, tilt: -0.11, kind: 'column' },
+    { x: -4.8, z: -4.2, h: 2.80, r: 0.30, tilt:  0.08, kind: 'column' },
+    { x:  5.1, z: -4.6, h: 2.10, r: 0.27, tilt: -0.15, kind: 'column' },
+    { x: -3.6, z:  5.8, h: 1.75, r: 0.32, tilt:  0.05, kind: 'runestone' },
+    { x:  3.8, z:  5.6, h: 1.92, r: 0.34, tilt: -0.04, kind: 'runestone' },
+  ];
+  for (let i = 0; i < sunkenRuins.length; i++) {
+    const sr = sunkenRuins[i];
+    if (sr.kind === 'column') {
+      // Broken leaning fluted ancient column with chiseled fractured crown!
+      const pts = [];
+      const rads = [];
+      for (let k = 0; k <= 5; k++) {
+        const f = k / 5;
+        pts.push([sr.x + Math.sin(sr.tilt) * f * sr.h, -0.55 + f * sr.h, sr.z + Math.cos(i) * sr.tilt * 0.4 * f * sr.h]);
+        rads.push(sr.r * (1.0 - 0.14 * f));
+      }
+      b.addSweptTube(pts, rads, 14, MATERIAL_IDS.TRAVERTINE, {
+        fluteCount: 10, fluteAmp: 0.085, baseAO: 0.40, topAO: 0.96,
+      });
+      b.addSculptedRock(sr.x, -0.22, sr.z, sr.r * 1.9, 0.45, sr.r * 1.9, 31.0 + i * 5.2, MATERIAL_IDS.BASALT, { subdiv: 1 });
+    } else {
+      // Carved Nordic Standing Runestone Menhir with glowing etched cyan-gold rune band (partId = 8.0!)
+      const pts = [
+        [sr.x, -0.45, sr.z],
+        [sr.x + sr.tilt * 0.4, sr.h * 0.35, sr.z],
+        [sr.x + sr.tilt * 0.9, sr.h * 0.72, sr.z],
+        [sr.x + sr.tilt * 1.1, sr.h,        sr.z],
+      ];
+      b.addSweptTube(pts, [sr.r * 1.15, sr.r * 0.95, sr.r * 0.74, sr.r * 0.22], 7, MATERIAL_IDS.BASALT, {
+        fluteCount: 5, fluteAmp: 0.09, baseAO: 0.42, topAO: 0.95,
+      });
+      // Glowing inlaid Nordic rune ring collar
+      b.addLathe([
+        [sr.r * 0.86, sr.h * 0.50, 1,  0, 1.0, 1.0],
+        [sr.r * 0.92, sr.h * 0.56, 1,  0, 1.0, 1.0],
+        [sr.r * 0.84, sr.h * 0.62, 1,  0, 1.0, 1.0],
+      ], 10, MATERIAL_IDS.BRONZE_GOLD, { cx: sr.x + sr.tilt * 0.65, cy: 0.0, cz: sr.z, partId: 8.0 });
+    }
   }
 
   // Twin Swept Carved Voussoir Catenary Arch Blades (with architectural courses & continuous UVs!)
@@ -480,12 +628,12 @@ export function buildFjordGeometry() {
 }
 
 /**
- * 6. Coastal Volcanic Boulders & Shoreline Scree (~155 instanced faceted rocks -> 1 draw call!).
+ * 6. Coastal Cleaved Volcanic Boulders & Shoreline Scree (~155 instanced sharp-ridged rocks -> 1 draw call!).
  * Instance layout (8 floats): [tx, ty, tz, scale, rotY, tiltX, tiltZ, ao]
  */
 export function buildBoulderTemplate() {
   const b = new MeshBuilder();
-  b.addBoulder(1.0, 3.7, MATERIAL_IDS.BASALT, 1);
+  b.addSculptedRock(0, 0, 0, 1.05, 0.78, 0.96, 3.7, MATERIAL_IDS.BASALT, { subdiv: 2 });
   return b.finish();
 }
 
@@ -536,34 +684,174 @@ export function buildBoulderInstances(basaltColumns) {
 }
 
 /**
- * 7. Nordic Coastal Sedge & Heather Moss Rosettes (~450 wind-swaying micro-flora clusters -> 1 draw call!).
- * Template: 5 radially fanned curved grass blades bowing gracefully outward (organic silhouette!).
+ * 7. Nordic Arching Sword-Ferns & Coastal Sedge Clusters (~320 wind-swaying rosettes -> 1 draw call!).
+ * Template: 7 gracefully arching 3-segment curved botanical fronds bowing outward under gravity.
  */
 export function buildFloraTemplate() {
   const b = new MeshBuilder();
   const matId = 7.0;
-  const bladeCount = 5;
-  for (let k = 0; k < bladeCount; k++) {
-    const a = (k / bladeCount) * TAU + 0.25;
+  const frondCount = 7;
+  for (let k = 0; k < frondCount; k++) {
+    const a = (k / frondCount) * TAU + 0.19;
     const radialX = Math.cos(a), radialZ = Math.sin(a);
     const tangX = -radialZ, tangZ = radialX;
-    const hScale = 0.62 + 0.38 * ((k * 37) % 5) / 4.0;
-    const w0 = 0.065, w1 = 0.036;
-    const h1 = 0.34 * hScale, h2 = 0.58 * hScale;
-    const r1 = 0.14 * hScale, r2 = 0.34 * hScale;
+    const hScale = 0.65 + 0.42 * ((k * 41) % 7) / 6.0;
+    const w0 = 0.055, w1 = 0.072, w2 = 0.044;
+    const p1r = 0.11 * hScale, p1y = 0.28 * hScale;
+    const p2r = 0.29 * hScale, p2y = 0.50 * hScale;
+    const p3r = 0.48 * hScale, p3y = 0.44 * hScale; // graceful botanical droop tip!
 
     for (const sgn of [1, -1]) {
-      const nx = radialX * 0.42 * sgn, ny = 0.90, nz = radialZ * 0.42 * sgn;
-      const b0 = b.pushVertex(-tangX * w0 + radialX * 0.03, 0.0, -tangZ * w0 + radialZ * 0.03, nx, ny, nz, 0.0, 0.0, matId, 0.40, 0.0, 0.2);
-      const b1 = b.pushVertex( tangX * w0 + radialX * 0.03, 0.0,  tangZ * w0 + radialZ * 0.03, nx, ny, nz, 1.0, 0.0, matId, 0.40, 0.0, 0.2);
-      const m0 = b.pushVertex(-tangX * w1 + radialX * r1, h1, -tangZ * w1 + radialZ * r1, nx, ny, nz, 0.15, 0.55, matId, 0.78, 0.5, 0.6);
-      const m1 = b.pushVertex( tangX * w1 + radialX * r1, h1,  tangZ * w1 + radialZ * r1, nx, ny, nz, 0.85, 0.55, matId, 0.78, 0.5, 0.6);
-      const tp = b.pushVertex(radialX * r2, h2, radialZ * r2, nx, ny, nz, 0.5, 1.0, matId, 1.0, 1.0, 1.0);
+      const nx = radialX * 0.36 * sgn, ny = 0.93, nz = radialZ * 0.36 * sgn;
+      const b0 = b.pushVertex(-tangX * w0 + radialX * 0.02, 0.0, -tangZ * w0 + radialZ * 0.02, nx, ny, nz, 0.0, 0.0, matId, 0.36, 0.0, 0.2);
+      const b1 = b.pushVertex( tangX * w0 + radialX * 0.02, 0.0,  tangZ * w0 + radialZ * 0.02, nx, ny, nz, 1.0, 0.0, matId, 0.36, 0.0, 0.2);
+      const m0 = b.pushVertex(-tangX * w1 + radialX * p1r, p1y, -tangZ * w1 + radialZ * p1r, nx, ny, nz, 0.05, 0.35, matId, 0.66, 0.35, 0.5);
+      const m1 = b.pushVertex( tangX * w1 + radialX * p1r, p1y,  tangZ * w1 + radialZ * p1r, nx, ny, nz, 0.95, 0.35, matId, 0.66, 0.35, 0.5);
+      const u0 = b.pushVertex(-tangX * w2 + radialX * p2r, p2y, -tangZ * w2 + radialZ * p2r, nx, ny, nz, 0.18, 0.72, matId, 0.90, 0.72, 0.8);
+      const u1 = b.pushVertex( tangX * w2 + radialX * p2r, p2y,  tangZ * w2 + radialZ * p2r, nx, ny, nz, 0.82, 0.72, matId, 0.90, 0.72, 0.8);
+      const tp = b.pushVertex(radialX * p3r, p3y, radialZ * p3r, nx, ny, nz, 0.5, 1.0, matId, 1.0, 1.0, 1.0);
       b.pushQuad(b0, b1, m1, m0);
-      b.pushTri(m0, m1, tp);
+      b.pushQuad(m0, m1, u1, u0);
+      b.pushTri(u0, u1, tp);
     }
   }
   return b.finish();
+}
+
+/**
+ * 7b. Gnarled Wind-Swept Nordic Coastal Pine (Trunk + Exposed Roots + Branches -> 1 instanced draw!).
+ * Uses partId = 9.0 so ATOM_FRAG shades rich grooved dark Nordic pine bark!
+ */
+export function buildPineTrunkTemplate() {
+  const b = new MeshBuilder();
+  const BARK_MAT = MATERIAL_IDS.FJORD_CLIFF;
+
+  // Curved wind-swept main trunk (gnarled S-lean toward the fjord wind!)
+  b.addSweptTube(
+    [
+      [ 0.00, -0.18,  0.00],
+      [ 0.06,  0.65,  0.04],
+      [ 0.22,  1.55,  0.10],
+      [ 0.34,  2.50,  0.06],
+      [ 0.38,  3.45, -0.04],
+      [ 0.32,  4.25, -0.12],
+    ],
+    [0.24, 0.17, 0.135, 0.105, 0.068, 0.025],
+    10, BARK_MAT, { partId: 9.0, fluteCount: 5, fluteAmp: 0.10, baseAO: 0.42, topAO: 0.92 }
+  );
+
+  // 4 Exposed gripping coastal root buttresses clutching tightly onto the basalt rock cap!
+  for (let r = 0; r < 4; r++) {
+    const a = (r / 4) * TAU + 0.45;
+    const ca = Math.cos(a), sa = Math.sin(a);
+    b.addSweptTube(
+      [
+        [ca * 0.10,  0.40, sa * 0.10],
+        [ca * 0.26,  0.14, sa * 0.26],
+        [ca * 0.40, -0.08, sa * 0.40],
+        [ca * 0.46, -0.26, sa * 0.46],
+      ],
+      [0.095, 0.068, 0.044, 0.022],
+      7, BARK_MAT, { partId: 9.0, baseAO: 0.36, topAO: 0.74 }
+    );
+  }
+
+  // 5 Spreading windswept bough limbs curving outward and slightly upward at tips
+  const branches = [
+    { y: 1.85, x0: 0.24, z0: 0.09, ang:  0.4, len: 1.28, rise:  0.22 },
+    { y: 2.30, x0: 0.31, z0: 0.07, ang:  2.3, len: 1.18, rise:  0.18 },
+    { y: 2.75, x0: 0.35, z0: 0.03, ang: -1.6, len: 1.08, rise:  0.25 },
+    { y: 3.18, x0: 0.37, z0:-0.01, ang:  1.1, len: 0.88, rise:  0.24 },
+    { y: 3.60, x0: 0.36, z0:-0.06, ang: -2.8, len: 0.70, rise:  0.26 },
+  ];
+  for (const br of branches) {
+    const ca = Math.cos(br.ang), sa = Math.sin(br.ang);
+    b.addSweptTube(
+      [
+        [br.x0, br.y, br.z0],
+        [br.x0 + ca * br.len * 0.45, br.y - 0.08 + br.rise * 0.3, br.z0 + sa * br.len * 0.45],
+        [br.x0 + ca * br.len * 0.82, br.y - 0.02 + br.rise * 0.7, br.z0 + sa * br.len * 0.82],
+        [br.x0 + ca * br.len,        br.y + br.rise,             br.z0 + sa * br.len],
+      ],
+      [0.072, 0.052, 0.032, 0.014],
+      7, BARK_MAT, { partId: 9.0, baseAO: 0.52, topAO: 0.90 }
+    );
+  }
+  return b.finish();
+}
+
+/**
+ * 7c. Sculpted Multi-Tuft Boreal Pine Needle Canopies (partId = 7.0 -> deep evergreen + wind sway!).
+ * 16 overlapping sculpted botanical needle domes per tree (rich irregular windswept conifer silhouette!).
+ */
+export function buildPineCanopyTemplate() {
+  const b = new MeshBuilder();
+  const FLORA = 7.0;
+  // Main bough clusters + overlapping satellite tufts for rich organic needle volume!
+  const tufts = [
+    // Lower bough 1
+    { x:  1.18, y: 2.06, z:  0.52, rx: 0.76, ry: 0.42, rz: 0.68, s: 1.3 },
+    { x:  1.52, y: 1.98, z:  0.76, rx: 0.52, ry: 0.30, rz: 0.48, s: 2.1 },
+    { x:  0.86, y: 2.18, z:  0.22, rx: 0.58, ry: 0.36, rz: 0.54, s: 2.9 },
+    // Lower bough 2
+    { x: -0.44, y: 2.48, z:  0.90, rx: 0.74, ry: 0.40, rz: 0.66, s: 3.7 },
+    { x: -0.82, y: 2.40, z:  1.12, rx: 0.48, ry: 0.28, rz: 0.46, s: 4.5 },
+    { x: -0.05, y: 2.58, z:  0.65, rx: 0.54, ry: 0.34, rz: 0.50, s: 5.3 },
+    // Mid bough 3
+    { x:  0.28, y: 2.96, z: -0.96, rx: 0.72, ry: 0.40, rz: 0.64, s: 6.1 },
+    { x:  0.14, y: 2.88, z: -1.32, rx: 0.46, ry: 0.28, rz: 0.44, s: 6.9 },
+    { x:  0.64, y: 3.04, z: -0.58, rx: 0.52, ry: 0.34, rz: 0.50, s: 7.7 },
+    // Upper bough 4
+    { x:  0.74, y: 3.42, z:  0.74, rx: 0.66, ry: 0.38, rz: 0.62, s: 8.5 },
+    { x:  1.06, y: 3.36, z:  0.96, rx: 0.44, ry: 0.26, rz: 0.42, s: 9.3 },
+    // Upper bough 5
+    { x: -0.26, y: 3.84, z: -0.26, rx: 0.62, ry: 0.38, rz: 0.58, s: 10.1 },
+    { x: -0.56, y: 3.78, z: -0.44, rx: 0.42, ry: 0.26, rz: 0.40, s: 10.9 },
+    // Sculpted layered crown peak
+    { x:  0.34, y: 4.30, z: -0.10, rx: 0.64, ry: 0.48, rz: 0.60, s: 11.7 },
+    { x:  0.54, y: 4.12, z:  0.14, rx: 0.46, ry: 0.34, rz: 0.44, s: 12.5 },
+    { x:  0.26, y: 4.62, z: -0.14, rx: 0.38, ry: 0.36, rz: 0.36, s: 13.3 },
+  ];
+  for (const p of tufts) {
+    b.addSculptedRock(p.x, p.y, p.z, p.rx, p.ry, p.rz, p.s, FLORA, { partId: 7.0, subdiv: 1 });
+  }
+  return b.finish();
+}
+
+export function buildPineInstances(basaltColumns) {
+  const instances = [];
+  // Select the tallest, widest peripheral basalt perches so gnarled pines frame the Sanctuary dramatically!
+  const candidates = basaltColumns
+    .filter((c) => {
+      const r = Math.hypot(c.cx, c.cz);
+      return c.colTop >= 1.25 && r >= 6.4 && r <= 14.2 && !(Math.abs(c.cx) < 2.8 && c.cz > 0);
+    })
+    .sort((a, b) => b.colTop - a.colTop);
+
+  const chosen = [];
+  for (let i = 0; i < candidates.length && chosen.length < 15; i++) {
+    const c = candidates[i];
+    let tooClose = false;
+    for (let j = 0; j < chosen.length; j++) {
+      if (Math.hypot(c.cx - chosen[j].cx, c.cz - chosen[j].cz) < 2.55) {
+        tooClose = true;
+        break;
+      }
+    }
+    if (tooClose) continue;
+    chosen.push(c);
+    const scale = 0.72 + hash12(c.cx * 4.7, c.cz * 6.1) * 0.56;
+    const rotY = hash12(c.cx * 9.3, c.cz * 2.9) * TAU;
+    const tiltX = (hash12(c.cx * 1.7, c.cz * 5.3) - 0.5) * 0.14;
+    const tiltZ = (hash12(c.cx * 6.9, c.cz * 3.1) - 0.5) * 0.14;
+    instances.push(c.cx, c.colTop - 0.04, c.cz, scale, rotY, tiltX, tiltZ, c.rnd);
+  }
+
+  return {
+    data: new Float32Array(instances),
+    count: chosen.length,
+    trees: chosen,
+  };
 }
 
 export function buildFloraInstances(basaltColumns) {
@@ -669,14 +957,21 @@ export function buildWaterGeometry() {
 export function createSanctuaryCollider(basaltColumns = []) {
   // Static cylindrical solid blockers: [x, z, radius, maxHeight]
   const pillars = [
-    // Twin monolith arch leg bases
-    [-2.30,  0.00, 0.72, 8.6],
-    [ 2.30,  0.00, 0.72, 8.6],
+    // Twin monolith arch leg bases + fluted flanking columns
+    [-2.35,  0.00, 0.85, 8.6],
+    [ 2.35,  0.00, 0.85, 8.6],
     // Four sentinel obelisk braziers
-    [-2.38, -2.38, 0.36, 2.0],
-    [ 2.38, -2.38, 0.36, 2.0],
-    [-2.38,  2.38, 0.36, 2.0],
-    [ 2.38,  2.38, 0.36, 2.0],
+    [-2.38, -2.38, 0.38, 2.2],
+    [ 2.38, -2.38, 0.38, 2.2],
+    [-2.38,  2.38, 0.38, 2.2],
+    [ 2.38,  2.38, 0.38, 2.2],
+    // Sunken ruin columns & standing runestones
+    [-5.40,  2.20, 0.42, 2.5],
+    [ 5.60,  1.90, 0.42, 2.2],
+    [-4.80, -4.20, 0.42, 3.0],
+    [ 5.10, -4.60, 0.42, 2.4],
+    [-3.60,  5.80, 0.40, 2.0],
+    [ 3.80,  5.60, 0.40, 2.1],
   ];
 
   function sampleFloorHeight(x, z, footY = 0.0) {
@@ -801,6 +1096,9 @@ export function compileSceneFieldAtoms() {
   const boulderInstances = buildBoulderInstances(basaltInstances.columns);
   const floraTemplate = buildFloraTemplate();
   const floraInstances = buildFloraInstances(basaltInstances.columns);
+  const pineTrunkTemplate = buildPineTrunkTemplate();
+  const pineCanopyTemplate = buildPineCanopyTemplate();
+  const pineInstances = buildPineInstances(basaltInstances.columns);
   const motes = buildMoteInstances();
   const water = buildWaterGeometry();
   const collider = createSanctuaryCollider(basaltInstances.columns);
@@ -812,6 +1110,8 @@ export function compileSceneFieldAtoms() {
     Math.floor(fjord.indexCount / 3) +
     Math.floor(boulderTemplate.indexCount / 3) * boulderInstances.count +
     Math.floor(floraTemplate.indexCount / 3) * floraInstances.count +
+    Math.floor(pineTrunkTemplate.indexCount / 3) * pineInstances.count +
+    Math.floor(pineCanopyTemplate.indexCount / 3) * pineInstances.count +
     Math.floor(water.indexCount / 3) +
     motes.count * 2;
 
@@ -825,6 +1125,9 @@ export function compileSceneFieldAtoms() {
     boulderInstances.data.byteLength +
     floraTemplate.vertices.byteLength + floraTemplate.indices.byteLength +
     floraInstances.data.byteLength +
+    pineTrunkTemplate.vertices.byteLength + pineTrunkTemplate.indices.byteLength +
+    pineCanopyTemplate.vertices.byteLength + pineCanopyTemplate.indices.byteLength +
+    pineInstances.data.byteLength +
     motes.data.byteLength +
     water.vertices.byteLength + water.indices.byteLength;
 
@@ -840,6 +1143,9 @@ export function compileSceneFieldAtoms() {
     boulderInstances,
     floraTemplate,
     floraInstances,
+    pineTrunkTemplate,
+    pineCanopyTemplate,
+    pineInstances,
     motes,
     water,
     collider,
@@ -851,6 +1157,7 @@ export function compileSceneFieldAtoms() {
       basaltCount: basaltInstances.count,
       boulderCount: boulderInstances.count,
       floraCount: floraInstances.count,
+      pineCount: pineInstances.count,
       moteCount: motes.count,
       compileMs: +compileMs.toFixed(2),
     },
