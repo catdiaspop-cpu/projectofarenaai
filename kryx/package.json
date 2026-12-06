@@ -1,9 +1,9 @@
 {
   "name": "kryx-engine",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "type": "module",
-  "description": "KRYX v0.6 — Master-Sculpted Zero-Flush Single-Pass 3D Engine & JS/TS/HTML Game SDK",
+  "description": "KRYX v0.7 — Modular Adaptive Zero-Flush Single-Pass 3D Engine & JS/TS/HTML Game SDK",
   "main": "./src/index.js",
   "types": "./types/index.d.ts",
   "exports": {
@@ -11,11 +11,46 @@
       "types": "./types/index.d.ts",
       "import": "./src/index.js"
     },
-    "./sdk/game": "./src/sdk/game.js",
-    "./sdk/input": "./src/sdk/input.js",
-    "./sdk/audio": "./src/sdk/audio.js",
-    "./sdk/obj-loader": "./src/sdk/obj-loader.js",
-    "./sdk/html": "./src/sdk/html-element.js"
+    "./sdk/game": {
+      "types": "./types/index.d.ts",
+      "import": "./src/sdk/game.js"
+    },
+    "./sdk/input": {
+      "types": "./types/index.d.ts",
+      "import": "./src/sdk/input.js"
+    },
+    "./sdk/audio": {
+      "types": "./types/index.d.ts",
+      "import": "./src/sdk/audio.js"
+    },
+    "./sdk/obj-loader": {
+      "types": "./types/index.d.ts",
+      "import": "./src/sdk/obj-loader.js"
+    },
+    "./sdk/html": {
+      "types": "./types/index.d.ts",
+      "import": "./src/sdk/html-element.js"
+    },
+    "./gpu/texture-cache": {
+      "types": "./types/index.d.ts",
+      "import": "./src/gpu/texture-cache.js"
+    },
+    "./gpu/quality": {
+      "types": "./types/index.d.ts",
+      "import": "./src/gpu/quality.js"
+    },
+    "./gpu/gl-utils": {
+      "types": "./types/index.d.ts",
+      "import": "./src/gpu/gl-utils.js"
+    },
+    "./core/power": {
+      "types": "./types/index.d.ts",
+      "import": "./src/core/power.js"
+    },
+    "./gpu/mesh-vao": {
+      "types": "./types/index.d.ts",
+      "import": "./src/gpu/mesh-vao.js"
+    }
   },
   "scripts": {
     "dev": "node tools/server.mjs",
@@ -27,5 +62,6 @@
   "dependencies": {},
   "devDependencies": {
     "glslang-wasm": "^1.1.1"
-  }
+  },
+  "sideEffects": false
 }

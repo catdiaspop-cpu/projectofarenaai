@@ -1,14 +1,38 @@
-// KRYX v0.5 — Photoreal Zero-Flush Invariant-Field Single-Pass WebGL2 Renderer
+// KRYX v0.7 — Modular Adaptive Single-Pass WebGL2 Renderer
 // Architecture:
-//   - Startup Invariant Synthesis (runs ONCE):
-//       1. Geological Material Forge: 2 x (512x512x6 RGBA8) mipmapped + 16x AF TEXTURE_2D_ARRAYs (0 PNGs)
-//       2. Persistent 3D World Radiance Cache: 64x32x64 GI + AO + Shadow Atlas (0 rebuilds on camera move)
-//       3. Crisp 1536x1536 Hardware PCF Shadow Field (DEPTH24, 1.7 cm/texel, 0 ms on camera move)
-//       4. Parallax-Corrected 512x512x6 HDR-codec Reflection Cubemap + Mipmaps (0 ms reflection cost)
+//   - Startup Invariant Synthesis (runs ONCE per active quality/resource profile):
+//       1. Geological Material Forge: quality-sized mipmapped TEXTURE_2D_ARRAYs (0 PNGs)
+//       2. Persistent 3D World Radiance Cache: 64x32x64 GI + AO (0 rebuilds on camera move)
+//       3. Quality-sized Hardware PCF Shadow Field (DEPTH24, frozen until light/geometry changes)
+//       4. Quality-sized Parallax-Corrected HDR Reflection Cubemap + Mipmaps
 //   - Per-Frame Execution:
 //       1 SINGLE RENDER PASS DIRECTLY TO SCREEN with Native Hardware MSAA (0 intermediate FBO flushes!)
-//       Dual-Scale RNM Detail + Volumetric Arch Sun-Shafts + 4 Braziers + Articulated Player + Dynamic Relics + Inline AgX!
-//   - Cold Equilibrium: 0 draw calls, 0 framebuffer touches, 0% GPU/CPU when still!
+//       Dual-Scale RNM Detail + Specular AA + Volumetric Sun-Shafts + Articulated Player + Inline AgX!
+//   - Adaptive Energy: quality-specific VRAM/bandwidth, FPS caps, dynamic resolution,
+//     battery/thermal governance and 0-draw COLD_SLEEP.
+
+import {
+  QUALITY_PRESETS,
+  SHADOW_MAP_SIZE,
+  resolveQualityPreset,
+  estimateProfileBytes,
+  qualityResourceSummary,
+} from './quality.js';
+import {
+  acquireProgram,
+  releaseProgram,
+  getUniformLocations,
+  maxAnisotropy,
+} from './gl-utils.js';
+import {
+  createMeshVao,
+  createMoteVao,
+  deleteMeshVao,
+} from './mesh-vao.js';
+import {
+  TextureCache,
+  estimateTextureBytes,
+} from './texture-cache.js';
 
 import { FULLSCREEN_VERT } from '../shaders/common.glsl.js';
 import { RADIANCE_CACHE_FRAG } from '../shaders/radiance-cache.glsl.js';
@@ -39,45 +63,9 @@ import {
   mat4Multiply,
 } from '../core/math.js';
 
-export const SHADOW_MAP_SIZE = 1536;
-const SHADOW_SIZE = SHADOW_MAP_SIZE;
-const MAT_SIZE = 512;
-const MAT_LAYERS = 6;
-const CUBE_SIZE = 512;
-const MAX_DYNAMIC_INSTANCES = 256;
+export { QUALITY_PRESETS, SHADOW_MAP_SIZE, resolveQualityPreset, estimateProfileBytes, qualityResourceSummary };
 
-export const QUALITY_PRESETS = Object.freeze([
-  {
-    id: 'eco',
-    name: 'Eco Cold',
-    label: 'Eco Cold',
-    renderScale: 0.85,
-    maxDpr: 1.25,
-    qualityLevel: 0,
-    maxConvergence: 2,
-    bakeRowsPerFrame: 4,
-  },
-  {
-    id: 'balanced',
-    name: 'Balanced',
-    label: 'Balanced',
-    renderScale: 1.0,
-    maxDpr: 1.75,
-    qualityLevel: 1,
-    maxConvergence: 2,
-    bakeRowsPerFrame: 4,
-  },
-  {
-    id: 'ultra',
-    name: 'Ultra Cinema',
-    label: 'Ultra Cinema',
-    renderScale: 1.0,
-    maxDpr: 2.0,
-    qualityLevel: 2,
-    maxConvergence: 2,
-    bakeRowsPerFrame: 8,
-  },
-]);
+const MAX_DYNAMIC_INSTANCES = 256;
 
 export const VIZ_MODES = Object.freeze([
   { id: 0, key: 'beauty',   short: 'Финал',  name: 'Final Beauty',           label: 'Final Beauty' },
@@ -98,18 +86,6 @@ const CUBE_FACES = [
   { dir: [ 0,  0, -1], up: [0, -1,  0] },
 ];
 
-function resolveQualityPreset(q) {
-  if (typeof q === 'number' && Number.isFinite(q)) {
-    return QUALITY_PRESETS[Math.max(0, Math.min(QUALITY_PRESETS.length - 1, q | 0))];
-  }
-  if (typeof q === 'string') {
-    const found = QUALITY_PRESETS.find((p) => p.id === q);
-    if (found) return found;
-  }
-  if (q && typeof q === 'object' && typeof q.renderScale === 'number') return q;
-  return QUALITY_PRESETS[1];
-}
-
 function buildRelicCrystalTemplate() {
   const b = new MeshBuilder();
   // Faceted floating Nordic Rune Crystal (partId = 8.0 -> glowing cyan-gold crystal emission!)
@@ -127,43 +103,6 @@ function buildRelicCrystalTemplate() {
   return b.finish();
 }
 
-function compileShader(gl, type, source, label) {
-  const sh = gl.createShader(type);
-  gl.shaderSource(sh, source);
-  gl.compileShader(sh);
-  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
-    const info = gl.getShaderInfoLog(sh) || 'Unknown shader compile error';
-    gl.deleteShader(sh);
-    throw new Error(`KRYX shader compile failed (${label}):\n${info}`);
-  }
-  return sh;
-}
-
-function linkProgram(gl, vertSrc, fragSrc, label) {
-  const vs = compileShader(gl, gl.VERTEX_SHADER, vertSrc, `${label}:vert`);
-  const fs = compileShader(gl, gl.FRAGMENT_SHADER, fragSrc, `${label}:frag`);
-  const prog = gl.createProgram();
-  gl.attachShader(prog, vs);
-  gl.attachShader(prog, fs);
-  gl.linkProgram(prog);
-  gl.deleteShader(vs);
-  gl.deleteShader(fs);
-  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-    const info = gl.getProgramInfoLog(prog) || 'Unknown link error';
-    gl.deleteProgram(prog);
-    throw new Error(`KRYX program link failed (${label}):\n${info}`);
-  }
-  return prog;
-}
-
-function getUniformLocations(gl, prog, names) {
-  const out = {};
-  for (let i = 0; i < names.length; i++) {
-    out[names[i]] = gl.getUniformLocation(prog, names[i]);
-  }
-  return out;
-}
-
 export class KryxRenderer {
   constructor(canvas, options = {}) {
     this.canvas = canvas;
@@ -172,19 +111,40 @@ export class KryxRenderer {
     this.vizMode = 0;
     this.reprojectionEnabled = true; // Controls Parallax Cubemap Water Reflection
     this.renderPassCount = 1;
+    this.dynamicScale = 1.0;
+    this.contextLost = false;
+    this.onContextLost = typeof options.onContextLost === 'function' ? options.onContextLost : null;
+    this.onContextRestored = typeof options.onContextRestored === 'function' ? options.onContextRestored : null;
 
+    const requestedPower = options.powerPreference || this.qualityPreset.powerPreference || 'default';
     const gl = canvas.getContext('webgl2', {
-      antialias: true,
+      antialias: options.antialias !== false,
       alpha: false,
       depth: true,
       stencil: false,
       preserveDrawingBuffer: false,
-      powerPreference: 'high-performance',
+      powerPreference: requestedPower,
+      failIfMajorPerformanceCaveat: options.failIfMajorPerformanceCaveat === true,
     });
     if (!gl) {
       throw new Error('KRYX requires WebGL2. Please enable hardware acceleration or use a modern browser.');
     }
     this.gl = gl;
+    this.powerPreference = requestedPower;
+
+    this._contextLostHandler = (event) => {
+      event.preventDefault();
+      this.contextLost = true;
+      if (this.onContextLost) this.onContextLost();
+    };
+    this._contextRestoredHandler = () => {
+      this.contextLost = false;
+      if (this.onContextRestored) this.onContextRestored();
+    };
+    if (typeof canvas.addEventListener === 'function') {
+      canvas.addEventListener('webglcontextlost', this._contextLostHandler, false);
+      canvas.addEventListener('webglcontextrestored', this._contextRestoredHandler, false);
+    }
 
     this.extColorBufferFloat = gl.getExtension('EXT_color_buffer_float');
     this.extColorBufferHalfFloat = gl.getExtension('EXT_color_buffer_half_float');
@@ -192,9 +152,6 @@ export class KryxRenderer {
     this.extDebugInfo = gl.getExtension('WEBGL_debug_renderer_info');
     this.extAniso = gl.getExtension('EXT_texture_filter_anisotropic') ||
                     gl.getExtension('WEBKIT_EXT_texture_filter_anisotropic');
-    this.maxAniso = this.extAniso
-      ? Math.min(16, gl.getParameter(this.extAniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT) || 4)
-      : 1;
 
     this.gpuRendererName = this.extDebugInfo
       ? String(gl.getParameter(this.extDebugInfo.UNMASKED_RENDERER_WEBGL))
@@ -205,6 +162,45 @@ export class KryxRenderer {
     this.hdrType = this.canRenderFloat16 ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE;
     this.hdrBytesPerPixel = this.canRenderFloat16 ? 8 : 4;
 
+    const maxTextureSize = Math.max(1024, gl.getParameter(gl.MAX_TEXTURE_SIZE) || 4096);
+    this.maxTextureSize = maxTextureSize;
+    this.resourceProfile = {
+      ...this.qualityPreset,
+      shadowSize: Math.min(this.qualityPreset.shadowSize, maxTextureSize),
+      materialSize: Math.min(this.qualityPreset.materialSize, maxTextureSize),
+      environmentSize: Math.min(this.qualityPreset.environmentSize, maxTextureSize),
+    };
+    this.shadowSize = this.resourceProfile.shadowSize;
+    this.materialSize = this.resourceProfile.materialSize;
+    this.materialLayers = this.resourceProfile.materialLayers;
+    this.environmentSize = this.resourceProfile.environmentSize;
+    this.maxAniso = maxAnisotropy(gl, this.extAniso, this.resourceProfile.maxAniso);
+
+    // Public caches: SDK users can cache decoded/uploaded assets; renderer uses
+    // a dedicated byte-budgeted cache for procedural material arrays.
+    // TextureCache owns standard resources (WebGLTexture wrappers,
+    // ImageBitmap/HTMLImage wrappers and custom dispose() values) and releases
+    // them exactly once on eviction.
+    this.textureCache = new TextureCache({
+      gl,
+      maxBytes: this.resourceProfile.textureCacheMB * 1024 * 1024,
+      maxEntries: 96,
+    });
+    this.materialCache = new TextureCache({
+      maxBytes: this.resourceProfile.textureCacheMB * 1024 * 1024,
+      maxEntries: 6,
+      onEvict: ({ value }) => {
+        if (!value) return;
+        if (value.albedo) gl.deleteTexture(value.albedo);
+        if (value.relief) gl.deleteTexture(value.relief);
+      },
+    });
+    this._activeMaterialKey = null;
+    this._activeMaterialEntry = null;
+    this._materialForgeCount = 0;
+
+    // CPU-side copy preserves Game SDK dynamic instances across context restore.
+    this._dynamicInstanceData = new Float32Array(MAX_DYNAMIC_INSTANCES * 8);
     this.renderW = 1;
     this.renderH = 1;
     this.vramBytes = 0;
@@ -233,11 +229,14 @@ export class KryxRenderer {
     this._zeroVec4 = new Float32Array(4);
 
     this._pendingQueries = [];
+    this._gpuTimerFrame = 0;
+    this._gpuTimerWarmup = 2;
     this.customMeshes = [];
     this.customInstanced = [];
     this.includeDefaultSanctuary = true;
     this.dynamicInstanceCount = 0;
 
+    this._programs = [];
     this._initPrograms();
     this._initFullScreenVao();
     this._initFieldAtomMeshes();
@@ -250,29 +249,54 @@ export class KryxRenderer {
     this._updateVramAccounting();
   }
 
+  /**
+   * WebGL context restoration resets extension enablement on some drivers.
+   * Re-query every extension before recreating GPU resources, otherwise stale
+   * extension objects can raise INVALID_ENUM on anisotropy/timer/float calls.
+   */
+  _refreshGpuExtensions() {
+    const gl = this.gl;
+    this.extColorBufferFloat = gl.getExtension('EXT_color_buffer_float');
+    this.extColorBufferHalfFloat = gl.getExtension('EXT_color_buffer_half_float');
+    this.extTimerQuery = gl.getExtension('EXT_disjoint_timer_query_webgl2');
+    this.extDebugInfo = gl.getExtension('WEBGL_debug_renderer_info');
+    this.extAniso = gl.getExtension('EXT_texture_filter_anisotropic') ||
+                     gl.getExtension('WEBKIT_EXT_texture_filter_anisotropic');
+    this.canRenderFloat16 = Boolean(this.extColorBufferFloat || this.extColorBufferHalfFloat);
+    this.hdrInternalFormat = this.canRenderFloat16 ? gl.RGBA16F : gl.RGBA8;
+    this.hdrType = this.canRenderFloat16 ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE;
+    this.hdrBytesPerPixel = this.canRenderFloat16 ? 8 : 4;
+    this.maxAniso = maxAnisotropy(gl, this.extAniso, this.resourceProfile.maxAniso);
+  }
+
   _initPrograms() {
     const gl = this.gl;
+    const acquire = (vs, fs, label) => {
+      const program = acquireProgram(gl, vs, fs, label);
+      this._programs.push(program);
+      return program;
+    };
 
-    this.progBake = linkProgram(gl, FULLSCREEN_VERT, RADIANCE_CACHE_FRAG, 'radiance-bake');
+    this.progBake = acquire(FULLSCREEN_VERT, RADIANCE_CACHE_FRAG, 'radiance-bake');
     this.uBake = getUniformLocations(gl, this.progBake, ['uSun', 'uAtmo', 'uWaterRing']);
 
-    this.progForge = linkProgram(gl, FULLSCREEN_VERT, MATERIAL_FORGE_FRAG, 'material-forge');
+    this.progForge = acquire(FULLSCREEN_VERT, MATERIAL_FORGE_FRAG, 'material-forge');
     this.uForge = getUniformLocations(gl, this.progForge, ['uLayer', 'uTexSize']);
 
-    this.progShadow = linkProgram(gl, SHADOW_VERT, SHADOW_FRAG, 'shadow-field');
+    this.progShadow = acquire(SHADOW_VERT, SHADOW_FRAG, 'shadow-field');
     this.uShadow = getUniformLocations(gl, this.progShadow, [
       'uLightViewProj', 'uDrawMode', 'uRingAngle', 'uTime', 'uPlayerTransform', 'uPlayerAnim',
     ]);
 
-    this.progAtom = linkProgram(gl, ATOM_VERT, ATOM_FRAG, 'invariant-atom');
+    this.progAtom = acquire(ATOM_VERT, ATOM_FRAG, 'invariant-atom');
     this.uAtom = getUniformLocations(gl, this.progAtom, [
       'uViewProj', 'uLightViewProj', 'uDrawMode', 'uRingAngle', 'uTime',
       'uPlayerTransform', 'uPlayerAnim', 'uPlayerLight',
       'uMatAlbedo', 'uMatRelief', 'uRadianceIrrad', 'uRadianceDir', 'uShadowMap', 'uEnvCube',
-      'uCamPos', 'uViewport', 'uSun', 'uAtmo', 'uWaterRing', 'uModeParams',
+      'uCamPos', 'uViewport', 'uSun', 'uAtmo', 'uWaterRing', 'uModeParams', 'uShadowInvSize',
     ]);
 
-    this.progWater = linkProgram(gl, WATER_VERT, WATER_FRAG, 'invariant-water');
+    this.progWater = acquire(WATER_VERT, WATER_FRAG, 'invariant-water');
     this.uWater = getUniformLocations(gl, this.progWater, [
       'uViewProj', 'uTime', 'uBreeze', 'uLightViewProj', 'uPlayerLight',
       'uMatAlbedo', 'uMatRelief', 'uEnvCube', 'uRadianceIrrad', 'uRadianceDir', 'uShadowMap',
@@ -280,13 +304,13 @@ export class KryxRenderer {
       'uScissorNorm', 'uScissorFlag', 'uWaveCount', 'uWaveA[0]', 'uWaveB[0]',
     ]);
 
-    this.progSky = linkProgram(gl, SKY_VERT, SKY_FRAG, 'invariant-sky');
+    this.progSky = acquire(SKY_VERT, SKY_FRAG, 'invariant-sky');
     this.uSky = getUniformLocations(gl, this.progSky, [
       'uShadowMap', 'uLightViewProj', 'uCamPos',
       'uCamForward', 'uCamRight', 'uCamUp', 'uViewport', 'uSun', 'uAtmo', 'uSkyMode',
     ]);
 
-    this.progMote = linkProgram(gl, MOTE_VERT, MOTE_FRAG, 'sanctuary-motes');
+    this.progMote = acquire(MOTE_VERT, MOTE_FRAG, 'sanctuary-motes');
     this.uMote = getUniformLocations(gl, this.progMote, [
       'uViewProj', 'uCamRight', 'uCamUp', 'uTime', 'uRingGlow',
     ]);
@@ -294,89 +318,6 @@ export class KryxRenderer {
 
   _initFullScreenVao() {
     this.fsVao = this.gl.createVertexArray();
-  }
-
-  _createMeshVao(mesh, instanceFloatArray = null, dynamicInstances = false) {
-    const gl = this.gl;
-    const vao = gl.createVertexArray();
-    gl.bindVertexArray(vao);
-
-    const vbo = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
-    gl.bufferData(gl.ARRAY_BUFFER, mesh.vertices, gl.STATIC_DRAW);
-
-    gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, VERTEX_STRIDE, 0);
-    gl.enableVertexAttribArray(1);
-    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, VERTEX_STRIDE, 12);
-    gl.enableVertexAttribArray(2);
-    gl.vertexAttribPointer(2, 2, gl.FLOAT, false, VERTEX_STRIDE, 24);
-    gl.enableVertexAttribArray(3);
-    gl.vertexAttribPointer(3, 4, gl.FLOAT, false, VERTEX_STRIDE, 32);
-
-    let instVbo = null;
-    let instanceCount = 0;
-    if (dynamicInstances || (instanceFloatArray && instanceFloatArray.length > 0)) {
-      instVbo = gl.createBuffer();
-      gl.bindBuffer(gl.ARRAY_BUFFER, instVbo);
-      if (dynamicInstances) {
-        gl.bufferData(gl.ARRAY_BUFFER, MAX_DYNAMIC_INSTANCES * 32, gl.DYNAMIC_DRAW);
-      } else {
-        gl.bufferData(gl.ARRAY_BUFFER, instanceFloatArray, gl.STATIC_DRAW);
-        instanceCount = instanceFloatArray.length / 8;
-      }
-      gl.enableVertexAttribArray(4);
-      gl.vertexAttribPointer(4, 4, gl.FLOAT, false, 32, 0);
-      gl.vertexAttribDivisor(4, 1);
-      gl.enableVertexAttribArray(5);
-      gl.vertexAttribPointer(5, 4, gl.FLOAT, false, 32, 16);
-      gl.vertexAttribDivisor(5, 1);
-    }
-
-    const ibo = gl.createBuffer();
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.indices, gl.STATIC_DRAW);
-
-    gl.bindVertexArray(null);
-    return {
-      vao,
-      vbo,
-      ibo,
-      instVbo,
-      indexCount: mesh.indexCount,
-      indexType: mesh.isUint32 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT,
-      instanceCount,
-      gpuBytes:
-        mesh.vertices.byteLength +
-        mesh.indices.byteLength +
-        (dynamicInstances ? MAX_DYNAMIC_INSTANCES * 32 : (instanceFloatArray ? instanceFloatArray.byteLength : 0)),
-    };
-  }
-
-  _createMoteVao(moteData) {
-    const gl = this.gl;
-    const vao = gl.createVertexArray();
-    gl.bindVertexArray(vao);
-
-    const quad = new Float32Array([-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1]);
-    const vbo = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
-    gl.bufferData(gl.ARRAY_BUFFER, quad, gl.STATIC_DRAW);
-    gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 8, 0);
-
-    const instVbo = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, instVbo);
-    gl.bufferData(gl.ARRAY_BUFFER, moteData.data, gl.STATIC_DRAW);
-    gl.enableVertexAttribArray(1);
-    gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, 0);
-    gl.vertexAttribDivisor(1, 1);
-    gl.enableVertexAttribArray(2);
-    gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 32, 16);
-    gl.vertexAttribDivisor(2, 1);
-
-    gl.bindVertexArray(null);
-    return { vao, vbo, instVbo, count: moteData.count };
   }
 
   _initFieldAtomMeshes() {
@@ -395,18 +336,18 @@ export class KryxRenderer {
       relicMesh.vertices.byteLength + relicMesh.indices.byteLength +
       MAX_DYNAMIC_INSTANCES * 32;
 
-    this.meshBasalt       = this._createMeshVao(compiled.hexTemplate, compiled.basaltInstances.data);
-    this.meshMonolith     = this._createMeshVao(compiled.monolith);
-    this.meshRings        = this._createMeshVao(compiled.rings);
-    this.meshFjord        = this._createMeshVao(compiled.fjord);
-    this.meshBoulders     = this._createMeshVao(compiled.boulderTemplate, compiled.boulderInstances.data);
-    this.meshFlora        = this._createMeshVao(compiled.floraTemplate, compiled.floraInstances.data);
-    this.meshPineTrunks   = this._createMeshVao(compiled.pineTrunkTemplate, compiled.pineInstances.data);
-    this.meshPineCanopies = this._createMeshVao(compiled.pineCanopyTemplate, compiled.pineInstances.data);
-    this.meshWater        = this._createMeshVao(compiled.water);
-    this.meshMotes        = this._createMoteVao(compiled.motes);
-    this.meshPlayer       = this._createMeshVao(playerMesh);
-    this.meshDynamic      = this._createMeshVao(relicMesh, null, true);
+    this.meshBasalt       = createMeshVao(this.gl, compiled.hexTemplate, { instances: compiled.basaltInstances.data, drawMode: 1 });
+    this.meshMonolith     = createMeshVao(this.gl, compiled.monolith, { drawMode: 0 });
+    this.meshRings        = createMeshVao(this.gl, compiled.rings, { drawMode: 2 });
+    this.meshFjord        = createMeshVao(this.gl, compiled.fjord, { drawMode: 0 });
+    this.meshBoulders     = createMeshVao(this.gl, compiled.boulderTemplate, { instances: compiled.boulderInstances.data, drawMode: 3 });
+    this.meshFlora        = createMeshVao(this.gl, compiled.floraTemplate, { instances: compiled.floraInstances.data, drawMode: 4 });
+    this.meshPineTrunks   = createMeshVao(this.gl, compiled.pineTrunkTemplate, { instances: compiled.pineInstances.data, drawMode: 3 });
+    this.meshPineCanopies = createMeshVao(this.gl, compiled.pineCanopyTemplate, { instances: compiled.pineInstances.data, drawMode: 3 });
+    this.meshWater        = createMeshVao(this.gl, compiled.water, { drawMode: 0 });
+    this.meshMotes        = createMoteVao(this.gl, compiled.motes);
+    this.meshPlayer       = createMeshVao(this.gl, playerMesh, { drawMode: 5 });
+    this.meshDynamic      = createMeshVao(this.gl, relicMesh, { dynamicInstances: true, maxDynamicInstances: MAX_DYNAMIC_INSTANCES, drawMode: 3 });
   }
 
   /**
@@ -414,18 +355,25 @@ export class KryxRenderer {
    * with zero GPU buffer reallocation (8 floats/instance: [tx, ty, tz, scale, rotY, tiltX, tiltZ, ao]).
    */
   setDynamicInstances(float32Data, count) {
-    const clamped = Math.max(0, Math.min(MAX_DYNAMIC_INSTANCES, count | 0));
+    let clamped = Math.max(0, Math.min(MAX_DYNAMIC_INSTANCES, count | 0));
+    if (clamped > 0) {
+      clamped = float32Data ? Math.min(clamped, Math.floor(float32Data.length / 8)) : 0;
+    }
     this.dynamicInstanceCount = clamped;
     if (clamped > 0 && float32Data) {
+      const source = float32Data.subarray(0, clamped * 8);
+      if (float32Data !== this._dynamicInstanceData) this._dynamicInstanceData.set(source, 0);
+      if (this.contextLost) return;
       const gl = this.gl;
       gl.bindBuffer(gl.ARRAY_BUFFER, this.meshDynamic.instVbo);
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, float32Data.subarray(0, clamped * 8));
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, source);
       gl.bindBuffer(gl.ARRAY_BUFFER, null);
     }
   }
 
   loadCustomWorld(worldDescriptor) {
     this._disposeCustomWorld();
+    this._customWorldDescriptor = worldDescriptor || null;
     if (!worldDescriptor) {
       this.includeDefaultSanctuary = true;
       this.shadowDirty = true;
@@ -435,13 +383,20 @@ export class KryxRenderer {
     }
 
     this.includeDefaultSanctuary = worldDescriptor.includeSanctuary !== false;
+    if (this.contextLost) {
+      // Descriptor is authoritative; GPU upload is deferred to rebuild().
+      this.shadowDirty = true;
+      this.envDirty = true;
+      this._updateVramAccounting();
+      return;
+    }
     const meshes = worldDescriptor.meshes || [];
     for (let i = 0; i < meshes.length; i++) {
-      this.customMeshes.push(this._createMeshVao(meshes[i].mesh));
+      this.customMeshes.push(createMeshVao(this.gl, meshes[i].mesh, { drawMode: meshes[i].drawMode ?? 0, castShadow: meshes[i].castShadow }));
     }
     const instGroups = worldDescriptor.instanced || [];
     for (let i = 0; i < instGroups.length; i++) {
-      this.customInstanced.push(this._createMeshVao(instGroups[i].mesh, instGroups[i].instances));
+      this.customInstanced.push(createMeshVao(this.gl, instGroups[i].mesh, { instances: instGroups[i].instances, drawMode: instGroups[i].drawMode ?? 3, castShadow: instGroups[i].castShadow }));
     }
     this.shadowDirty = true;
     this.envDirty = true;
@@ -449,16 +404,11 @@ export class KryxRenderer {
   }
 
   _disposeCustomWorld() {
-    const gl = this.gl;
-    const free = (m) => {
-      if (!m) return;
-      gl.deleteVertexArray(m.vao);
-      gl.deleteBuffer(m.vbo);
-      gl.deleteBuffer(m.ibo);
-      if (m.instVbo) gl.deleteBuffer(m.instVbo);
-    };
-    this.customMeshes.forEach(free);
-    this.customInstanced.forEach(free);
+    if (!this._rebuildingContext && !this.contextLost) {
+      const gl = this.gl;
+      this.customMeshes.forEach((mesh) => deleteMeshVao(gl, mesh));
+      this.customInstanced.forEach((mesh) => deleteMeshVao(gl, mesh));
+    }
     this.customMeshes = [];
     this.customInstanced = [];
   }
@@ -490,37 +440,75 @@ export class KryxRenderer {
 
   _initMaterialArrayResources() {
     const gl = this.gl;
-    const createMatArray = () => {
-      const tex = gl.createTexture();
-      gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
-      gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, MAT_SIZE, MAT_SIZE, MAT_LAYERS, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.REPEAT);
-      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.REPEAT);
-      if (this.extAniso) {
-        gl.texParameterf(gl.TEXTURE_2D_ARRAY, this.extAniso.TEXTURE_MAX_ANISOTROPY_EXT, this.maxAniso);
-      }
-      return tex;
-    };
-    this.matAlbedoArray = createMatArray();
-    this.matReliefArray = createMatArray();
-    this.matForgeFbo = gl.createFramebuffer();
+    const size = this.materialSize;
+    const layers = this.materialLayers;
+    const key = `geology:${size}x${size}x${layers}`;
+
+    // Drop the previous active pin before acquiring the next quality resource.
+    // A lower quality's cache budget may then evict it immediately.
+    if (this._activeMaterialKey) {
+      this.materialCache.release(this._activeMaterialKey);
+      this._activeMaterialKey = null;
+      this._activeMaterialEntry = null;
+    }
+
+    let entry = this.materialCache.acquire(key, () => {
+      const createMatArray = () => {
+        const tex = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
+        gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, size, size, layers, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.REPEAT);
+        gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.REPEAT);
+        if (this.extAniso) {
+          gl.texParameterf(gl.TEXTURE_2D_ARRAY, this.extAniso.TEXTURE_MAX_ANISOTROPY_EXT, this.maxAniso);
+        }
+        return tex;
+      };
+      const bytes = estimateTextureBytes(size, size, layers, 4, true) * 2;
+      return {
+        albedo: createMatArray(),
+        relief: createMatArray(),
+        bytes,
+        gpuBytes: bytes,
+        forged: false,
+      };
+    }, { bytes: estimateTextureBytes(size, size, layers, 4, true) * 2 });
+
+    // acquire() always returns the existing or newly created entry; the local
+    // `entry` assignment keeps the hot path allocation-free.
+    if (!entry) entry = this.materialCache.get(key);
+    this._activeMaterialKey = key;
+    this._activeMaterialEntry = entry;
+    this.matAlbedoArray = entry.albedo;
+    this.matReliefArray = entry.relief;
+    if (!this.matForgeFbo) this.matForgeFbo = gl.createFramebuffer();
+    this.materialsForged = entry.forged === true;
   }
 
   _forgeGeologicalMaterials() {
     const gl = this.gl;
+    const entry = this._activeMaterialEntry;
+    if (entry?.forged) {
+      this.materialsForged = true;
+      if (this._activeMaterialKey) this.materialCache.get(this._activeMaterialKey);
+      return;
+    }
+    const size = this.materialSize;
+    const layers = this.materialLayers;
+    this._materialForgeCount++;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.matForgeFbo);
-    gl.viewport(0, 0, MAT_SIZE, MAT_SIZE);
+    gl.viewport(0, 0, size, size);
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.CULL_FACE);
     gl.disable(gl.SCISSOR_TEST);
     gl.disable(gl.BLEND);
     gl.useProgram(this.progForge);
     gl.bindVertexArray(this.fsVao);
-    gl.uniform1f(this.uForge.uTexSize, MAT_SIZE);
+    gl.uniform1f(this.uForge.uTexSize, size);
 
-    for (let layer = 0; layer < MAT_LAYERS; layer++) {
+    for (let layer = 0; layer < layers; layer++) {
       gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, this.matAlbedoArray, 0, layer);
       gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, this.matReliefArray, 0, layer);
       gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
@@ -535,13 +523,15 @@ export class KryxRenderer {
     gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
     this.materialsForged = true;
+    if (entry) entry.forged = true;
+    if (this._activeMaterialKey) this.materialCache.get(this._activeMaterialKey);
   }
 
   _initShadowMapResources() {
     const gl = this.gl;
     this.shadowTex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.shadowTex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, SHADOW_SIZE, SHADOW_SIZE, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, this.shadowSize, this.shadowSize, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -562,7 +552,7 @@ export class KryxRenderer {
     this.envCube = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_CUBE_MAP, this.envCube);
     for (let f = 0; f < 6; f++) {
-      gl.texImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X + f, 0, gl.RGBA8, CUBE_SIZE, CUBE_SIZE, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.texImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X + f, 0, gl.RGBA8, this.environmentSize, this.environmentSize, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
     }
     gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
@@ -582,7 +572,7 @@ export class KryxRenderer {
 
     this.envCubeDepth = gl.createRenderbuffer();
     gl.bindRenderbuffer(gl.RENDERBUFFER, this.envCubeDepth);
-    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, CUBE_SIZE, CUBE_SIZE);
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, this.environmentSize, this.environmentSize);
     gl.bindRenderbuffer(gl.RENDERBUFFER, null);
 
     this.envCubeFbo = gl.createFramebuffer();
@@ -591,30 +581,113 @@ export class KryxRenderer {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
+  _disposeShadowResources() {
+    const gl = this.gl;
+    if (this.shadowFbo) gl.deleteFramebuffer(this.shadowFbo);
+    if (this.shadowTex) gl.deleteTexture(this.shadowTex);
+    this.shadowFbo = null;
+    this.shadowTex = null;
+  }
+
+  _disposeEnvResources() {
+    const gl = this.gl;
+    if (this.envCubeFbo) gl.deleteFramebuffer(this.envCubeFbo);
+    if (this.envCubeDepth) gl.deleteRenderbuffer(this.envCubeDepth);
+    if (this.envCube) gl.deleteTexture(this.envCube);
+    if (this.dummyCube) gl.deleteTexture(this.dummyCube);
+    this.envCubeFbo = null;
+    this.envCubeDepth = null;
+    this.envCube = null;
+    this.dummyCube = null;
+  }
+
   _updateVramAccounting() {
     const customBytes =
       this.customMeshes.reduce((s, m) => s + m.gpuBytes, 0) +
       this.customInstanced.reduce((s, m) => s + m.gpuBytes, 0);
     const radianceBytes = 512 * 256 * (this.hdrBytesPerPixel + 4);
-    const matArrayBytes = Math.round(MAT_SIZE * MAT_SIZE * MAT_LAYERS * 4 * 2 * 1.333);
-    const shadowBytes = SHADOW_SIZE * SHADOW_SIZE * 4;
-    const envCubeBytes = Math.round(CUBE_SIZE * CUBE_SIZE * 6 * 4 * 1.333) + CUBE_SIZE * CUBE_SIZE * 4;
+    const matArrayBytes = this.materialCache.byteLength;
+    const shadowBytes = this.shadowSize * this.shadowSize * 4;
+    const envCubeBytes = Math.round(this.environmentSize * this.environmentSize * 6 * 4 * 1.333) +
+      this.environmentSize * this.environmentSize * 4;
     this.vramBytes =
-      radianceBytes + matArrayBytes + shadowBytes + envCubeBytes + this.fieldGpuBytes + customBytes;
+      radianceBytes + matArrayBytes + shadowBytes + envCubeBytes +
+      this.fieldGpuBytes + customBytes + this.textureCache.getGpuByteLength();
   }
 
   get quality() { return this.qualityIndex; }
   set quality(v) {
-    const next = resolveQualityPreset(v);
-    this.qualityPreset = next;
-    this.qualityIndex = next.qualityLevel;
+    this.setQuality(v);
   }
 
   setQuality(presetOrIndex) {
     const next = resolveQualityPreset(presetOrIndex);
-    if (next.id === this.qualityPreset.id) return false;
+    const current = this.qualityPreset;
+    const same =
+      next.id === current.id &&
+      next.shadowSize === current.shadowSize &&
+      next.materialSize === current.materialSize &&
+      next.environmentSize === current.environmentSize &&
+      next.maxAniso === current.maxAniso &&
+      next.targetFPS === current.targetFPS &&
+      next.renderScale === current.renderScale &&
+      next.maxDpr === current.maxDpr &&
+      next.bakeRowsPerFrame === current.bakeRowsPerFrame &&
+      next.materialLayers === current.materialLayers &&
+      next.textureCacheMB === current.textureCacheMB;
+    if (same) return false;
+
     this.qualityPreset = next;
     this.qualityIndex = next.qualityLevel;
+    this.resourceProfile = {
+      ...next,
+      shadowSize: Math.min(next.shadowSize, this.maxTextureSize),
+      materialSize: Math.min(next.materialSize, this.maxTextureSize),
+      environmentSize: Math.min(next.environmentSize, this.maxTextureSize),
+    };
+
+    const shadowChanged = this.shadowSize !== this.resourceProfile.shadowSize;
+    const materialChanged = this.materialSize !== this.resourceProfile.materialSize ||
+      this.materialLayers !== this.resourceProfile.materialLayers;
+    const envChanged = this.environmentSize !== this.resourceProfile.environmentSize;
+
+    this.shadowSize = this.resourceProfile.shadowSize;
+    this.materialSize = this.resourceProfile.materialSize;
+    this.materialLayers = this.resourceProfile.materialLayers;
+    this.environmentSize = this.resourceProfile.environmentSize;
+    this.maxAniso = maxAnisotropy(this.gl, this.extAniso, this.resourceProfile.maxAniso);
+
+    const cacheBytes = this.resourceProfile.textureCacheMB * 1024 * 1024;
+    this.textureCache.resize({ maxBytes: cacheBytes, maxEntries: 96 });
+
+    // If the target quality's procedural textures are still cached, pin them
+    // while the byte budget shrinks so the old quality is evicted instead of
+    // the resource we are about to reuse.
+    const targetMaterialKey =
+      `geology:${this.materialSize}x${this.materialSize}x${this.materialLayers}`;
+    const targetWasPinned = targetMaterialKey !== this._activeMaterialKey &&
+      this.materialCache.has(targetMaterialKey);
+    if (targetWasPinned) this.materialCache.acquire(targetMaterialKey, null);
+    this.materialCache.resize({ maxBytes: cacheBytes, maxEntries: 6 });
+
+    if (shadowChanged) {
+      this._disposeShadowResources();
+      this._initShadowMapResources();
+      this.shadowDirty = true;
+    }
+    const materialEvicted = this._activeMaterialKey && !this.materialCache.has(this._activeMaterialKey);
+    if (materialChanged || materialEvicted) {
+      this._initMaterialArrayResources();
+      this._forgeGeologicalMaterials();
+    }
+    if (targetWasPinned) this.materialCache.release(targetMaterialKey);
+    if (envChanged) {
+      this._disposeEnvResources();
+      this._initEnvCubemapResources();
+      this.envDirty = true;
+    }
+
+    this._updateVramAccounting();
     return true;
   }
 
@@ -630,11 +703,24 @@ export class KryxRenderer {
     this.envDirty = true;
   }
 
+  setDynamicScale(scale) {
+    const min = this.qualityPreset.minDynamicScale ?? 0.55;
+    const max = this.qualityPreset.maxDynamicScale ?? 1.0;
+    const next = Math.max(min, Math.min(max, Number.isFinite(scale) ? scale : 1.0));
+    if (Math.abs(next - this.dynamicScale) < 0.005) return false;
+    this.dynamicScale = next;
+    return true;
+  }
+
+  getEffectiveRenderScale() {
+    return this.qualityPreset.renderScale * this.dynamicScale;
+  }
+
   resize(cssWidth, cssHeight, dpr = 1) {
     const clampedDpr = Math.min(Math.max(dpr, 1), this.qualityPreset.maxDpr);
-    const scale = this.qualityPreset.renderScale;
-    const targetW = Math.max(240, Math.floor(cssWidth * clampedDpr * scale));
-    const targetH = Math.max(180, Math.floor(cssHeight * clampedDpr * scale));
+    const scale = this.qualityPreset.renderScale * this.dynamicScale;
+    const targetW = Math.max(160, Math.floor(cssWidth * clampedDpr * scale));
+    const targetH = Math.max(120, Math.floor(cssHeight * clampedDpr * scale));
     if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
       this.canvas.width = targetW;
       this.canvas.height = targetH;
@@ -732,20 +818,22 @@ export class KryxRenderer {
     }
 
     // Custom User KryxWorld Meshes & Instanced Batches
+    const isShadowPass = progLocs === this.uShadow;
     if (this.customMeshes.length > 0) {
-      gl.uniform1i(progLocs.uDrawMode, 0);
       for (let i = 0; i < this.customMeshes.length; i++) {
         const cm = this.customMeshes[i];
+        if (isShadowPass && !cm.castShadow) continue;
+        gl.uniform1i(progLocs.uDrawMode, cm.drawMode);
         gl.bindVertexArray(cm.vao);
         gl.drawElements(gl.TRIANGLES, cm.indexCount, cm.indexType, 0);
         draws++;
       }
     }
     if (this.customInstanced.length > 0) {
-      gl.uniform1i(progLocs.uDrawMode, 3);
       for (let i = 0; i < this.customInstanced.length; i++) {
         const ci = this.customInstanced[i];
-        if (ci.instanceCount <= 0) continue;
+        if (ci.instanceCount <= 0 || (isShadowPass && !ci.castShadow)) continue;
+        gl.uniform1i(progLocs.uDrawMode, ci.drawMode);
         gl.bindVertexArray(ci.vao);
         gl.drawElementsInstanced(gl.TRIANGLES, ci.indexCount, ci.indexType, 0, ci.instanceCount);
         draws++;
@@ -760,7 +848,7 @@ export class KryxRenderer {
     this._updateLightMatrix(sceneDNA);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowFbo);
-    gl.viewport(0, 0, SHADOW_SIZE, SHADOW_SIZE);
+    gl.viewport(0, 0, this.shadowSize, this.shadowSize);
     gl.disable(gl.SCISSOR_TEST);
     gl.disable(gl.BLEND);
     gl.enable(gl.DEPTH_TEST);
@@ -812,6 +900,7 @@ export class KryxRenderer {
     gl.uniform4f(this.uAtom.uAtmo, law[4], law[5], law[6], law[7]);
     gl.uniform4f(this.uAtom.uWaterRing, law[8], law[9], law[10], law[11]);
     gl.uniform4f(this.uAtom.uModeParams, vizMode, tonemapFlag, this.qualityPreset.qualityLevel, time);
+    gl.uniform1f(this.uAtom.uShadowInvSize, 1.0 / Math.max(1, this.shadowSize));
     gl.uniform4fv(this.uAtom.uPlayerLight, playerLight || this._zeroVec4);
   }
 
@@ -822,7 +911,7 @@ export class KryxRenderer {
 
     mat4Perspective(this._cubeProj, Math.PI * 0.5, 1.0, 0.25, 220.0);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.envCubeFbo);
-    gl.viewport(0, 0, CUBE_SIZE, CUBE_SIZE);
+    gl.viewport(0, 0, this.environmentSize, this.environmentSize);
     gl.disable(gl.SCISSOR_TEST);
     gl.disable(gl.BLEND);
     gl.enable(gl.DEPTH_TEST);
@@ -849,7 +938,7 @@ export class KryxRenderer {
 
       this._bindSharedAtomUniforms(
         sceneDNA, this._cubeViewProj, this._cubePos,
-        CUBE_SIZE, CUBE_SIZE, Math.PI * 0.5, 0, 0.0, time, this.dummyCube, this._zeroVec4
+        this.environmentSize, this.environmentSize, Math.PI * 0.5, 0, 0.0, time, this.dummyCube, this._zeroVec4
       );
       draws += this._drawSolidGeometry(this.uAtom, law[11], time, null, true, false, false);
 
@@ -865,10 +954,10 @@ export class KryxRenderer {
       gl.uniform3f(this.uSky.uCamRight, vm[0], vm[4], vm[8]);
       gl.uniform3f(this.uSky.uCamUp, vm[1], vm[5], vm[9]);
       gl.uniform3f(this.uSky.uCamForward, -vm[2], -vm[6], -vm[10]);
-      gl.uniform4f(this.uSky.uViewport, CUBE_SIZE, CUBE_SIZE, 1.0, 1.0);
+      gl.uniform4f(this.uSky.uViewport, this.environmentSize, this.environmentSize, 1.0, 1.0);
       gl.uniform4f(this.uSky.uSun, law[0], law[1], law[2], law[3]);
       gl.uniform4f(this.uSky.uAtmo, law[4], law[5], law[6], law[7]);
-      gl.uniform3f(this.uSky.uSkyMode, 0.0, 0.0, 0.0);
+      gl.uniform3f(this.uSky.uSkyMode, 0.0, 1.0, this.qualityPreset.qualityLevel);
       gl.bindVertexArray(this.fsVao);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.enable(gl.CULL_FACE);
@@ -893,7 +982,11 @@ export class KryxRenderer {
       if (!gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE)) break;
       this._pendingQueries.shift();
       if (!disjoint) {
-        this.lastGpuMs = gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6;
+        const elapsedMs = gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6;
+        // The first sample can include one-time GI/shadow/environment bakes.
+        // Do not let that startup spike drive the steady-state governor.
+        if (this._gpuTimerWarmup > 0) this._gpuTimerWarmup--;
+        else this.lastGpuMs = elapsedMs;
       }
       gl.deleteQuery(q);
     }
@@ -904,6 +997,7 @@ export class KryxRenderer {
    */
   render({ sceneDNA, camera, equilibrium, radianceCache, player = null }) {
     const gl = this.gl;
+    if (this.contextLost) return 0;
     this._pollGpuTimer();
 
     const state = equilibrium.state;
@@ -916,7 +1010,11 @@ export class KryxRenderer {
     }
 
     let timerQuery = null;
-    if (this.extTimerQuery && this._pendingQueries.length < 3) {
+    // GPU timers are a progressive enhancement for the slow adaptive
+    // governor; sampling every fourth presented frame is enough and avoids
+    // paying query/object overhead on every single frame.
+    const sampleGpuTimer = this.extTimerQuery && ((this._gpuTimerFrame++ & 3) === 0);
+    if (sampleGpuTimer && this._pendingQueries.length < 3) {
       timerQuery = gl.createQuery();
       gl.beginQuery(this.extTimerQuery.TIME_ELAPSED_EXT, timerQuery);
     }
@@ -1104,52 +1202,117 @@ export class KryxRenderer {
     return drawCalls;
   }
 
+  /**
+   * Rebuild all context-owned resources after a WebGL context restoration.
+   * CPU-side scene/world descriptors are retained, so games do not need to
+   * reconstruct their worlds.
+   */
+  rebuild() {
+    const gl = this.gl;
+    this._rebuildingContext = true;
+    this._refreshGpuExtensions();
+    if (this._programs) {
+      for (const program of this._programs) releaseProgram(this.gl, program, false);
+    }
+    this._programs = [];
+    this._activeMaterialKey = null;
+    this._activeMaterialEntry = null;
+    this.matForgeFbo = null;
+    this.radianceFbo = null;
+    this.shadowFbo = null;
+    this.shadowTex = null;
+    this.envCubeFbo = null;
+    this.envCubeDepth = null;
+    this.envCube = null;
+    this.dummyCube = null;
+
+    // All handles from the lost context are already gone. Drop cache records
+    // without issuing delete calls that would raise INVALID_OPERATION.
+    this.materialCache.disposalEnabled = false;
+    this.textureCache.disposalEnabled = false;
+    this.materialCache.clear('context-restore');
+    this.textureCache.clear('context-restore');
+    this.materialCache.disposalEnabled = true;
+    this.textureCache.disposalEnabled = true;
+
+    // Timer queries also belong to the lost context.
+    this._pendingQueries = [];
+    this._gpuTimerFrame = 0;
+    this._gpuTimerWarmup = 2;
+    this.lastGpuMs = -1;
+
+    this._initPrograms();
+    this._initFullScreenVao();
+    this._initFieldAtomMeshes();
+    if (this.dynamicInstanceCount > 0) {
+      this.setDynamicInstances(this._dynamicInstanceData, this.dynamicInstanceCount);
+    }
+    this._initRadianceCacheResources();
+    this._initMaterialArrayResources();
+    this._initShadowMapResources();
+    this._initEnvCubemapResources();
+    this._forgeGeologicalMaterials();
+    this.shadowDirty = true;
+    this.envDirty = true;
+    this._updateVramAccounting();
+
+    if (this._customWorldDescriptor) {
+      this.loadCustomWorld(this._customWorldDescriptor);
+    }
+    this._rebuildingContext = false;
+  }
+
   dispose() {
     const gl = this.gl;
+    const contextLost = this.contextLost;
     this._disposeCustomWorld();
-    const deleteMesh = (m) => {
-      if (!m) return;
-      gl.deleteVertexArray(m.vao);
-      gl.deleteBuffer(m.vbo);
-      if (m.ibo) gl.deleteBuffer(m.ibo);
-      if (m.instVbo) gl.deleteBuffer(m.instVbo);
-    };
-    deleteMesh(this.meshBasalt);
-    deleteMesh(this.meshMonolith);
-    deleteMesh(this.meshRings);
-    deleteMesh(this.meshFjord);
-    deleteMesh(this.meshBoulders);
-    deleteMesh(this.meshFlora);
-    deleteMesh(this.meshPineTrunks);
-    deleteMesh(this.meshPineCanopies);
-    deleteMesh(this.meshWater);
-    deleteMesh(this.meshMotes);
-    deleteMesh(this.meshPlayer);
-    deleteMesh(this.meshDynamic);
 
-    gl.deleteFramebuffer(this.radianceFbo);
-    gl.deleteFramebuffer(this.matForgeFbo);
-    gl.deleteFramebuffer(this.shadowFbo);
-    gl.deleteFramebuffer(this.envCubeFbo);
-    gl.deleteRenderbuffer(this.envCubeDepth);
-    gl.deleteTexture(this.radianceIrradTex);
-    gl.deleteTexture(this.radianceDirTex);
-    gl.deleteTexture(this.matAlbedoArray);
-    gl.deleteTexture(this.matReliefArray);
-    gl.deleteTexture(this.shadowTex);
-    gl.deleteTexture(this.envCube);
-    gl.deleteTexture(this.dummyCube);
-    gl.deleteVertexArray(this.fsVao);
+    if (!contextLost) {
+      deleteMeshVao(gl, this.meshBasalt);
+      deleteMeshVao(gl, this.meshMonolith);
+      deleteMeshVao(gl, this.meshRings);
+      deleteMeshVao(gl, this.meshFjord);
+      deleteMeshVao(gl, this.meshBoulders);
+      deleteMeshVao(gl, this.meshFlora);
+      deleteMeshVao(gl, this.meshPineTrunks);
+      deleteMeshVao(gl, this.meshPineCanopies);
+      deleteMeshVao(gl, this.meshWater);
+      deleteMeshVao(gl, this.meshMotes);
+      deleteMeshVao(gl, this.meshPlayer);
+      deleteMeshVao(gl, this.meshDynamic);
 
-    gl.deleteProgram(this.progBake);
-    gl.deleteProgram(this.progForge);
-    gl.deleteProgram(this.progShadow);
-    gl.deleteProgram(this.progAtom);
-    gl.deleteProgram(this.progWater);
-    gl.deleteProgram(this.progSky);
-    gl.deleteProgram(this.progMote);
+      if (this.radianceFbo) gl.deleteFramebuffer(this.radianceFbo);
+      if (this.matForgeFbo) gl.deleteFramebuffer(this.matForgeFbo);
+      if (this.radianceIrradTex) gl.deleteTexture(this.radianceIrradTex);
+      if (this.radianceDirTex) gl.deleteTexture(this.radianceDirTex);
+      if (this.fsVao) gl.deleteVertexArray(this.fsVao);
 
-    for (const q of this._pendingQueries) gl.deleteQuery(q);
+      this._disposeShadowResources();
+      this._disposeEnvResources();
+    }
+
+    this._activeMaterialKey = null;
+    this._activeMaterialEntry = null;
+    this.materialCache.disposalEnabled = !contextLost;
+    this.textureCache.disposalEnabled = !contextLost;
+    this.materialCache.clear();
+    this.textureCache.clear();
+    this.materialCache.disposalEnabled = true;
+    this.textureCache.disposalEnabled = true;
+
+    if (this._programs) {
+      for (const program of this._programs) releaseProgram(gl, program, !contextLost);
+      this._programs.length = 0;
+    }
+
+    if (!contextLost) {
+      for (const q of this._pendingQueries) gl.deleteQuery(q);
+    }
     this._pendingQueries = [];
+
+    if (typeof this.canvas.removeEventListener === 'function') {
+      this.canvas.removeEventListener('webglcontextlost', this._contextLostHandler, false);
+      this.canvas.removeEventListener('webglcontextrestored', this._contextRestoredHandler, false);
+    }
   }
 }

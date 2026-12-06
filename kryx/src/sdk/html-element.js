@@ -73,13 +73,18 @@ export function registerKryxElements(registry = typeof customElements !== 'undef
         this.appendChild(canvas);
         this._canvas = canvas;
 
-        const qualityAttr = this.getAttribute('quality') || 'balanced';
+        const qualityAttr = this.getAttribute('quality');
         const playerEnabled = this.getAttribute('player') === 'true';
         const includeSanctuary = this.getAttribute('sanctuary') !== 'false';
+        const powerMode = this.getAttribute('power-mode') || 'auto';
+        const targetFPS = attrNum(this, 'target-fps', 0);
 
         this.engine = new KryxEngine(canvas, {
-          quality: qualityAttr,
+          quality: qualityAttr || undefined,
           playerMode: playerEnabled,
+          powerMode,
+          targetFPS: targetFPS > 0 ? targetFPS : undefined,
+          adaptiveResolution: this.getAttribute('adaptive') !== 'false',
         });
 
         // Parse declarative child geometry (<kryx-box>, <kryx-boulder>)

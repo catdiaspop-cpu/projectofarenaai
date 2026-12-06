@@ -85,8 +85,8 @@ export class MeshBuilder {
   addVertex(px, py, pz, nx, ny, nz, u = 0, v = 0, matId = 1, contactAO = 1.0, partId = 0.0, edgeHint = 0.0) {
     return this.pushVertex(px, py, pz, nx, ny, nz, u, v, matId, contactAO, partId, edgeHint);
   }
-  addTri(a, b, c) { this.pushTri(a, b, c); }
-  addQuad(a, b, c, d) { this.pushQuad(a, b, c, d); }
+  addTri(a, b, c) { this.pushTri(a, b, c); return this; }
+  addQuad(a, b, c, d) { this.pushQuad(a, b, c, d); return this; }
 
   /**
    * Carved beveled box with continuous world-scale UVs and optional base contact AO darkening.
@@ -219,6 +219,7 @@ export class MeshBuilder {
         this.pushQuad(va, vb, vc, vd);
       }
     }
+    return this;
   }
 
   /**
@@ -266,6 +267,7 @@ export class MeshBuilder {
         this.pushQuad(rings[pi][s], rings[pi][s + 1], rings[pi + 1][s + 1], rings[pi + 1][s]);
       }
     }
+    return this;
   }
 
   /**
@@ -338,6 +340,7 @@ export class MeshBuilder {
       };
       this.pushTri(emit(A), emit(B), emit(C));
     }
+    return this;
   }
 
   /**
@@ -366,6 +369,7 @@ export class MeshBuilder {
         this.pushQuad(grid[iz][ix], grid[iz][ix + 1], grid[iz + 1][ix + 1], grid[iz + 1][ix]);
       }
     }
+    return this;
   }
 
   /**
@@ -406,6 +410,7 @@ export class MeshBuilder {
         if (j < latSegs - 1) this.pushTri(a, d, c);
       }
     }
+    return this;
   }
 
   /**
@@ -452,6 +457,7 @@ export class MeshBuilder {
         this.pushTri(bc, v0, v1);
       }
     }
+    return this;
   }
 
   /**
@@ -459,6 +465,7 @@ export class MeshBuilder {
    */
   addCone(cx, cy, cz, radius, height, segs = 12, matId = 2, options = {}) {
     this.addCylinder(cx, cy, cz, radius, 0.002, height, segs, matId, options);
+    return this;
   }
 
   /**
@@ -475,6 +482,7 @@ export class MeshBuilder {
         topAO: 0.96,
       });
     }
+    return this;
   }
 
   /**

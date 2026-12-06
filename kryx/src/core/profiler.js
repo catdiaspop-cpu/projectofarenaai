@@ -35,6 +35,13 @@ export class KryxProfiler {
     this.vramBytes = 0;
     this.jsHeapMB = -1;
 
+    // v0.7 adaptive power telemetry
+    this.targetFps = 60;
+    this.renderScale = 1.0;
+    this.powerMode = 'auto';
+    this.batteryLevel = 1.0;
+    this.thermalState = 'nominal';
+
     this.sleepDurationSec = 0;
     this.activeDurationSec = 0;
     this._lastTimestamp = 0;
@@ -55,6 +62,11 @@ export class KryxProfiler {
     totalEnergy,
     sceneDnaBytes,
     vramBytes,
+    targetFps = 60,
+    renderScale = 1.0,
+    powerMode = 'auto',
+    batteryLevel = 1.0,
+    thermalState = 'nominal',
   }) {
     const dtMs = this._lastTimestamp > 0 ? Math.max(0.1, nowMs - this._lastTimestamp) : 16.67;
     this._lastTimestamp = nowMs;
@@ -126,6 +138,11 @@ export class KryxProfiler {
     this.totalEnergy = totalEnergy;
     this.sceneDnaBytes = sceneDnaBytes;
     this.vramBytes = vramBytes;
+    this.targetFps = targetFps;
+    this.renderScale = renderScale;
+    this.powerMode = powerMode;
+    this.batteryLevel = batteryLevel;
+    this.thermalState = thermalState;
 
     // Chromium performance.memory if available
     if (typeof performance !== 'undefined' && performance.memory) {

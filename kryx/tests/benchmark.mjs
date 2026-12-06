@@ -1,4 +1,4 @@
-// KRYX v0.3 Performance, Memory, DNA->GPU Field-Atom, Zero-Alloc & Cold-Sleep Benchmark Suite
+// KRYX v0.7 Modular Adaptive Performance, Memory, Power & Cold-Sleep Benchmark Suite
 // Run with: node --expose-gc tests/benchmark.mjs
 
 import fs from 'node:fs';
@@ -22,6 +22,10 @@ import {
   SHADOW_MAP_SIZE,
   KryxProfiler,
   KryxMath,
+  QUALITY_PRESETS,
+  estimateProfileBytes,
+  AdaptivePowerController,
+  TextureCache,
 } from '../src/index.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -47,13 +51,9 @@ function measureBundle(dir) {
   return { files: files.length, rawBytes, gzipBytes };
 }
 
-function calcInvariantVramBytes(geomBytes) {
-  const radBytes = 512 * 256 * (8 + 4);                         // 1.50 MB (RGBA16F + RGBA8 3D GI Cache)
-  const matBytes = Math.round(512 * 512 * 6 * 4 * 2 * 1.333);   // 16.00 MB (2 x 512^2x6 mipmapped Geology Arrays)
-  const shadowBytes = SHADOW_MAP_SIZE * SHADOW_MAP_SIZE * 4;    // 9.00 MB (1536^2 DEPTH24 Hardware PCF)
-  const cubeBytes = Math.round(512 * 512 * 6 * 4 * 1.333) + 512 * 512 * 4; // 9.00 MB (512^2x6 Reflection Cubemap)
+function calcInvariantVramBytes(geomBytes, profile = QUALITY_PRESETS[1]) {
   // ZERO per-frame intermediate HDR / Opaque / Mirror / Bloom / Accum FBOs!
-  return radBytes + matBytes + shadowBytes + cubeBytes + geomBytes;
+  return estimateProfileBytes(profile, geomBytes, 8);
 }
 
 function forceGC() {
@@ -68,7 +68,7 @@ function fmt(n, digits = 2) {
 }
 
 console.log('========================================================================');
-console.log('  KRYX v0.6 Master-Sculpted Single-Pass & Game SDK — Memory & Zero-Alloc');
+console.log('  KRYX v0.7 Modular Adaptive Single-Pass & Game SDK — Memory, Power & Zero-Alloc');
 console.log('========================================================================\n');
 
 // -----------------------------------------------------------------------------
@@ -85,6 +85,8 @@ const compiled = compileSceneFieldAtoms();
 const compileMs = performance.now() - tCompile0;
 
 const totalVramMB = calcInvariantVramBytes(compiled.gpuBytes) / (1024 * 1024);
+const ecoVramMB = calcInvariantVramBytes(compiled.gpuBytes, QUALITY_PRESETS[0]) / (1024 * 1024);
+const ultraVramMB = calcInvariantVramBytes(compiled.gpuBytes, QUALITY_PRESETS[2]) / (1024 * 1024);
 
 console.log('1. FOOTPRINT, DNA->GPU FIELD-ATOM COMPILER & ZERO-FLUSH VRAM');
 console.log(`   Core Library + SDK+Shaders : ${srcBundle.files} files | ${fmt(srcBundle.rawBytes / 1024, 1)} KB raw | ${fmt(srcBundle.gzipBytes / 1024, 1)} KB gzip`);
@@ -93,7 +95,61 @@ console.log(`   Compiled 3D Scene DNA      : ${dna.byteLength} bytes (entire wor
 console.log(`   DNA -> GPU Field Atoms     : ${compiled.totalTriangles.toLocaleString()} tris (${compiled.basaltInstances.count} basalt cols, ${compiled.boulderInstances.count} boulders, ${compiled.floraInstances.count} flora, ${compiled.pineInstances.count} pines, ${compiled.motes.count} motes) in ${fmt(compileMs, 2)} ms (${fmt(compiled.gpuBytes / 1024, 1)} KB VBO/IBO)`);
 console.log(`   Causal Wave Physics Pool   : ${eqSize} bytes (24 dispersive packets + reflection masks)`);
 console.log(`   Per-Frame Render Passes    : 1 SINGLE direct-to-screen Hardware-MSAA pass (0 intermediate FBO flushes!)`);
-console.log(`   Total Invariant GPU VRAM   : ${fmt(totalVramMB, 2)} MB (Resolution-independent! GI + 6×512² Geology + ${SHADOW_MAP_SIZE}² Shadow + 512²×6 Cubemap)`);
+console.log(`   Balanced Invariant VRAM    : ${fmt(totalVramMB, 2)} MB (GI + 384² Materials + 1024² Shadow + 256²×6 Cubemap)`);
+console.log(`   Adaptive VRAM Range        : ${fmt(ecoVramMB, 2)} MB Eco → ${fmt(ultraVramMB, 2)} MB Ultra (${SHADOW_MAP_SIZE}² flagship shadow)`);
+
+// -----------------------------------------------------------------------------
+// 1b. ADAPTIVE POWER / BATTERY / THERMAL GOVERNOR
+// -----------------------------------------------------------------------------
+{
+  const power = new AdaptivePowerController({ baseFps: 60, minScale: 0.60 });
+  const plugged = `${power.targetFps} FPS @ ${Math.round(power.scale * 100)}%`;
+  power.setBattery({ level: 0.15, charging: false });
+  const battery = `${power.targetFps} FPS @ ${Math.round(power.scale * 100)}%`;
+  power.setThermalState('critical');
+  const thermal = `${power.targetFps} FPS`;
+  console.log(`   Power Governor            : AC ${plugged} | Battery 15% ${battery} | Thermal ${thermal}`);
+}
+
+// -----------------------------------------------------------------------------
+// 1c. TEXTURE CACHE THROUGHPUT / HIT RATE / BYTE-BUDGET ENFORCEMENT
+// -----------------------------------------------------------------------------
+{
+  const cache = new TextureCache({ maxBytes: 128 * 1024, maxEntries: 256 });
+  const values = Array.from({ length: 512 }, (_, i) => ({ id: i, bytes: 1024 }));
+  for (let i = 0; i < 512; i++) cache.set(`tex:${i}`, values[i], { bytes: 1024 });
+  const N_CACHE = 100000;
+  const tCache0 = performance.now();
+  for (let i = 0; i < N_CACHE; i++) {
+    if ((i % 10) === 0) {
+      const cold = (i * 7) % 512;
+      cache.set(`tex:${cold}`, values[cold], { bytes: 1024 });
+    } else {
+      // A 96-entry hot working set fits comfortably; cold insertions churn
+      // the remaining 32 slots and exercise the same LRU path as streaming.
+      cache.get(`tex:${i % 96}`);
+    }
+  }
+  const cacheMs = performance.now() - tCache0;
+  const stats = cache.getStats();
+  console.log(`   Texture Cache Budget      : ${(stats.maxBytes / 1024).toFixed(0)} KB | ${stats.entries} resident entries | ${stats.evictions} LRU evictions`);
+  console.log(`   Cache Throughput          : ${fmt((N_CACHE / cacheMs) * 1000, 0)} ops/s | Hit rate ${fmt(stats.hitRate * 100, 1)}% | Retained ${fmt(stats.bytes / 1024, 1)} KB`);
+
+  const adaptive = new AdaptivePowerController({ baseFps: 60, minScale: 0.55, initialScale: 0.70 });
+  for (let i = 0; i < 360; i++) adaptive.update({ cpuMs: 1.0, frameMs: 1000 / 60 });
+  console.log(`   Adaptive Scale Recovery   : 70% -> ${Math.round(adaptive.scale * 100)}% under capped 60 FPS with CPU headroom`);
+}
+
+  // Energy proxy: shaded pixels/sec on a 390x844 CSS-pixel phone at DPR 3.
+  // This is a deterministic workload metric, not a fabricated battery-mW claim.
+  const fill = QUALITY_PRESETS.map((profile) => {
+    const dpr = Math.min(3, profile.maxDpr);
+    const w = Math.max(160, Math.floor(390 * dpr * profile.renderScale));
+    const h = Math.max(120, Math.floor(844 * dpr * profile.renderScale));
+    return { id: profile.id, mpix: (w * h * profile.targetFPS) / 1e6, w, h };
+  });
+  console.log(`   Phone Fill-rate Proxy     : ${fill.map((f) => `${f.id} ${f.w}x${f.h}@${QUALITY_PRESETS.find((p) => p.id === f.id).targetFPS}=${f.mpix.toFixed(1)} Mpx/s`).join(' | ')}`);
+  console.log(`   Eco vs Ultra Fill Work    : ${(100 * (1 - fill[0].mpix / fill[2].mpix)).toFixed(1)}% fewer shaded pixels/s (before adaptive scale)`);
 
 // -----------------------------------------------------------------------------
 // 2. ZERO-ALLOCATION & V8 HEAP STABILITY TEST (25,000 LIVE ENGINE FRAMES)
