@@ -1,4 +1,4 @@
-// KRYX v0.5 Interactive Showcase, Playable Pilgrim Quest & Live GPU Laboratory
+// KRYX v0.7 Interactive Showcase, Playable Pilgrim Quest & Live GPU Laboratory
 // Demonstrates: Photoreal Zero-Flush Single-Pass + Mobile Virtual Joystick + KryxGame SDK + Procedural Audio
 
 import {
@@ -44,6 +44,7 @@ const elVram = document.getElementById('m-vram');
 const elDna = document.getElementById('m-dna');
 const elEnergyFill = document.getElementById('m-energy-fill');
 const elWaves = document.getElementById('m-waves');
+const elPower = document.getElementById('val-power');
 
 // Inspector refs
 const inspector = document.getElementById('inspector');
@@ -116,6 +117,10 @@ function updateTelemetryUI(p) {
   const vramMB = (p.vramBytes / (1024 * 1024)).toFixed(1);
   elVram.textContent = p.jsHeapMB >= 0 ? `${vramMB}M · ${p.jsHeapMB.toFixed(0)}H` : `${vramMB} MB`;
   elDna.textContent = `${p.sceneDnaBytes} B`;
+  if (elPower) {
+    const battery = p.batteryLevel < 0.995 ? ` · ${Math.round(p.batteryLevel * 100)}%` : '';
+    elPower.textContent = `${p.targetFps} FPS · ${Math.round(p.renderScale * 100)}%${battery}`;
+  }
 
   const energyPct = Math.min(100, Math.round(p.totalEnergy * 280));
   elEnergyFill.style.width = `${energyPct}%`;
@@ -150,6 +155,8 @@ try {
   const defaultQuality = window.innerWidth < 760 ? 0 : 1;
   engine = new KryxEngine(canvas, {
     quality: defaultQuality,
+    powerMode: 'auto',
+    adaptiveResolution: true,
     playerMode: false,
     onTelemetry: updateTelemetryUI,
     onPlayerModeChange: syncPlayerModeUI,
@@ -378,6 +385,15 @@ document.querySelectorAll('#quality-group .seg-btn').forEach((btn) => {
   });
 });
 
+document.querySelectorAll('#power-group .seg-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const mode = btn.dataset.power;
+    engine.setPowerMode(mode);
+    document.querySelectorAll('#power-group .seg-btn').forEach((b) => b.classList.toggle('active', b === btn));
+    showToast(mode === 'saver' ? '🔋 Энергосбережение: 30 FPS' : mode === 'performance' ? '⚡ Максимальная производительность' : '♻ Адаптивное питание');
+  });
+});
+
 function syncSun() {
   const el = Number(slSunEl.value);
   const az = Number(slSunAz.value);
@@ -458,7 +474,7 @@ btnShowHud.addEventListener('click', () => toggleHud(true));
 btnBench.addEventListener('click', async () => {
   btnBench.disabled = true;
   benchResults.classList.add('visible');
-  benchResults.innerHTML = '<div>Подготовка бенчмарка KRYX v0.5...</div>';
+  benchResults.innerHTML = '<div>Подготовка бенчмарка KRYX v0.7...</div>';
 
   try {
     const res = await engine.runLiveBenchmark((stage) => {
@@ -480,6 +496,9 @@ btnBench.addEventListener('click', async () => {
       <div class="bench-row"><span>Стресс волн (6+эхо)</span><span>${res.waveStressFps} FPS · Scissor ${res.waveAvgScissorPct}%</span></div>
       <div class="bench-row"><span>Логика SoA (20k суш.)</span><span style="color:#34f5a8">${res.logicStepUs} µs/шаг (${res.logicArenaKB} KB)</span></div>
       <div class="bench-row"><span>Холодный сон (0% GPU)</span><span style="color:${res.coldSleepVerified ? '#34f5a8' : '#f7b342'}">${res.coldSleepVerified ? 'PASS (0 draws)' : 'ACTIVE'}</span></div>
+      <div class="bench-row"><span>Питание / FPS / масштаб</span><span>${res.powerMode.toUpperCase()} · ${res.targetFps} FPS · ${Math.round(res.adaptiveRenderScale * 100)}%</span></div>
+      <div class="bench-row"><span>Термо / Батарея</span><span>${res.thermalState} · ${Math.round(res.batteryLevel * 100)}%</span></div>
+      <div class="bench-row"><span>Кэши GPU / материалов</span><span>${res.textureCacheEntries} / ${res.materialCacheEntries}</span></div>
     `;
   } catch (err) {
     benchResults.innerHTML = `<div style="color:#ff6b6b">Ошибка теста: ${err.message}</div>`;

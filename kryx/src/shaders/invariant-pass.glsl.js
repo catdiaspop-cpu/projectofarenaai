@@ -208,7 +208,8 @@ vec3 evalPhysicalSky(vec3 rd, vec3 sunDir, float turbidity, float sunIntensity, 
 
   if (includeSunDisc && sunDir.y > -0.02) {
     float sunDisc = smoothstep(0.99958, 0.99988, mu);
-    sky += sunCol * sunIntensity * 18.0 * sunDisc;
+    float limb = sqrt(clamp((mu - 0.99958) / 0.00042, 0.0, 1.0));
+    sky += sunCol * sunIntensity * (15.0 + 6.0 * limb) * sunDisc;
   }
 
   if (rd.y < 0.0) {
@@ -342,9 +343,11 @@ vec3 finalizeDisplay(vec3 hdr, vec2 fragCoord, vec2 screenRes, float exposure, i
     val *= clamp(vig, 0.70, 1.0);
   }
 
-  float r1 = fract(sin(dot(fragCoord, vec2(12.9898, 78.233))) * 43758.5453);
-  float r2 = fract(sin(dot(fragCoord + 19.31, vec2(39.346, 11.135))) * 24634.6345);
-  return clamp(val + (r1 + r2 - 1.0) / 255.0, 0.0, 1.0);
+  // Interleaved-gradient blue-noise-like triangular dither: removes 8-bit
+  // banding in skies/fog without the crawling grain of a white-noise hash.
+  float ign = fract(52.9829189 * fract(dot(fragCoord, vec2(0.06711056, 0.00583715))));
+  float r2 = fract(ign + 0.61803398875);
+  return clamp(val + (ign + r2 - 1.0) / 255.0, 0.0, 1.0);
 }
 
 vec3 heatmapIceToGold(float t) {
@@ -638,21 +641,25 @@ uniform vec4 uSun;           // xyz = sunDir, w = sunIntensity
 uniform vec4 uAtmo;          // x = turbidity, y = mistDensity, z = exposure, w = detailScale
 uniform vec4 uWaterRing;     // x = clarity, y = breeze, z = ringGlow, w = ringAngle
 uniform vec4 uModeParams;    // x = vizMode, y = tonemapFlag (1=screen, 0=cubemap), z = quality, w = time
+uniform float uShadowInvSize; // 1 / quality-dependent shadow-map resolution
 uniform vec4 uPlayerLight;   // xyz = runic lantern world pos, w = intensity
 
 ${INVARIANT_MATH_GLSL}
 
 // Crisp 9-Tap Rotated Vogel-Disk Hardware PCF Shadow (36 hardware comparisons on 1536^2 map!)
-float sampleShadowPCF(vec4 sc, int quality) {
+float sampleShadowPCF(vec4 sc, int quality, float NoL) {
   vec3 proj = sc.xyz / max(sc.w, 1e-5) * 0.5 + 0.5;
   if (proj.x < 0.01 || proj.x > 0.99 || proj.y < 0.01 || proj.y > 0.99 || proj.z > 0.999) {
     return 1.0;
   }
-  float z = proj.z - 0.0014;
+  // Slope-scaled receiver bias: grazing faces get more margin, flat contact
+  // regions keep crisp shadows with fewer peter-panning artifacts.
+  float zBias = mix(0.0024, 0.00072, clamp(NoL, 0.0, 1.0));
+  float z = proj.z - zBias;
   if (quality == 0) {
     return texture(uShadowMap, vec3(proj.xy, z));
   }
-  float r = (quality >= 2 ? 1.85 : 1.35) / 1536.0;
+  float r = (quality >= 2 ? 1.85 : 1.35) * uShadowInvSize;
   float ang = hash12(gl_FragCoord.xy) * TAU;
   float s = 0.0;
   int taps = (quality >= 2) ? 9 : 5;
@@ -932,11 +939,20 @@ void main() {
     }
   }
 
-  // ---- Lighting: Persistent 3D GI + 1536^2 Vogel PCF Shadow + Brazier Firelights + Staff Light ----
+  // Geometric Specular Anti-Aliasing (Toksvig-style): suppress high-frequency
+  // normal shimmer on carved edges, waves and foliage while preserving roughness.
+  if (!isCubePass && quality >= 1) {
+    vec3 dNx = dFdx(Nsurf);
+    vec3 dNy = dFdy(Nsurf);
+    float normalVariance = max(dot(dNx, dNx), dot(dNy, dNy));
+    roughness = clamp(roughness + normalVariance * 0.34, 0.035, 0.98);
+  }
+
+  // ---- Lighting: Persistent 3D GI + Quality-Sized Vogel PCF Shadow + Local Firelights ----
   WorldLightAtom atom = sampleWorldRadianceCache(uRadianceIrrad, uRadianceDir, p + Ngeom * 0.14);
   vec3 sunCol = sunColorPhysical(sunDir, turbidity) * sunInt;
 
-  float hwShadow = (matId < 4.5 && !isCubePass) ? sampleShadowPCF(vShadowCoord, quality) : atom.sunShadow;
+  float hwShadow = (matId < 4.5 && !isCubePass) ? sampleShadowPCF(vShadowCoord, quality, max(dot(Ngeom, sunDir), 0.0)) : atom.sunShadow;
   float directShadow = ((matId < 4.5 && !isCubePass) ? min(hwShadow, mix(1.0, atom.sunShadow, 0.42)) : atom.sunShadow) * microShadow;
 
   vec3 directLit = evalPBRTwoLobe(Nsurf, V, sunDir, albedo, roughness, metallic, sunCol) * directShadow;
@@ -1365,7 +1381,12 @@ void main() {
   vec3 foamCol = (sunCol * 0.30 * wAtom.sunShadow + wAtom.irradiance * 0.90) * vec3(0.92, 0.96, 0.99);
 
   vec3 col = mix(underwater, reflCol, clamp(fresnel, 0.02, 0.98)) + sunGlint + fireGlint;
-  col = mix(col, foamCol, clamp(max(crestFoam * 0.74, shoreFoam * 0.48), 0.0, 0.80));
+  float foamMask = clamp(max(crestFoam * 0.74, shoreFoam * 0.48), 0.0, 0.80);
+  col = mix(col, foamCol, foamMask);
+  // Thin-crest forward scattering gives waves a luminous jade body instead of
+  // a flat white foam cap (screen-space single-pass approximation).
+  float crestScatter = clamp(-lap * 0.22 + waveEnergy * 0.42, 0.0, 1.0) * pow(max(dot(rd, sunDir), 0.0), 2.0);
+  col += sunCol * vec3(0.035, 0.16, 0.13) * crestScatter * (1.0 - foamMask) * 0.55;
   col = applyAerialFog(col, uCamPos, rd, dist, sunDir, turbidity, sunInt, mistDensity);
 
   if (quality >= 1 && vizMode == 0) {

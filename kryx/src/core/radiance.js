@@ -1,7 +1,7 @@
 // KRYX Persistent World-Space Radiance Cache Controller
 // Decouples World Lighting from Camera Movement:
 // - 64 x 32 x 64 = 131,072 3D Light Atoms packed into a 512 x 256 RGBA16F atlas (8x4 tiles)
-// - Total VRAM footprint: 2.0 MB (2 MRT RGBA16F targets: Diffuse GI/AO + Light Rose/Shadow)
+// - Total VRAM footprint: 1.5 MB (RGBA16F Diffuse GI/AO + RGBA8 Light Rose/Shadow)
 // - Camera movement triggers ZERO radiance cache rebuilds (0.00 ms lighting cost!).
 
 export const RADIANCE_GRID = Object.freeze({
@@ -13,7 +13,7 @@ export const RADIANCE_GRID = Object.freeze({
   ATLAS_W: 512,
   ATLAS_H: 256,
   TOTAL_ATOMS: 64 * 32 * 64,
-  VRAM_BYTES: 512 * 256 * 8 * 2, // 2 x RGBA16F (8 bytes/texel) = 2,097,152 bytes (2 MB)
+  VRAM_BYTES: 512 * 256 * 8 + 512 * 256 * 4, // RGBA16F + RGBA8 = 1,572,864 bytes (1.5 MB)
 });
 
 export const BOUND_FIELD = Object.freeze({
@@ -70,6 +70,17 @@ export class WorldRadianceCache {
     }
   }
 
+  /**
+   * Invalidate GPU-resident radiance after context restoration. CPU scene laws
+   * remain valid, but the freshly created textures contain no baked GI yet.
+   */
+  invalidate() {
+    this.dirtyRowMask = 0b1111;
+    this.nextRowToBake = 0;
+    this.initialFullBakeDone = false;
+    this.bakedThisFrame = false;
+  }
+
   get isDirty() {
     this.syncEpochs();
     return this.dirtyRowMask !== 0;
@@ -100,24 +111,41 @@ export class WorldRadianceCache {
       return this._bakeRect;
     }
 
-    // Progressive 1-row incremental bake (8 Y-slices = 512x64 scissor rect)
+    // Progressive quality-budgeted row bake. Eco updates 1 row/frame,
+    // Balanced 2 and Ultra 4, while preserving the same persistent cache law.
+    const rowBudget = Math.max(1, Math.min(RADIANCE_GRID.TILE_ROWS, this.rowsPerFrame | 0 || 1));
+    let firstRow = -1;
     for (let step = 0; step < RADIANCE_GRID.TILE_ROWS; step++) {
       const row = (this.nextRowToBake + step) % RADIANCE_GRID.TILE_ROWS;
-      const bit = 1 << row;
-      if ((this.dirtyRowMask & bit) !== 0) {
-        this.dirtyRowMask &= ~bit;
-        this.nextRowToBake = (row + 1) % RADIANCE_GRID.TILE_ROWS;
-        this.totalRowBakes++;
-        if (this.dirtyRowMask === 0) this.totalFullBakes++;
-        this.bakedThisFrame = true;
-        this._bakeRect[0] = 0;
-        this._bakeRect[1] = row * RADIANCE_GRID.DIM_Z;
-        this._bakeRect[2] = RADIANCE_GRID.ATLAS_W;
-        this._bakeRect[3] = RADIANCE_GRID.DIM_Z;
-        return this._bakeRect;
+      if ((this.dirtyRowMask & (1 << row)) !== 0) {
+        firstRow = row;
+        break;
       }
     }
-    return null;
+    if (firstRow < 0) return null;
+
+    let lastRow = firstRow;
+    let rowsBaked = 0;
+    for (let n = 0; n < rowBudget; n++) {
+      const row = (firstRow + n) % RADIANCE_GRID.TILE_ROWS;
+      const bit = 1 << row;
+      if ((this.dirtyRowMask & bit) === 0) break;
+      this.dirtyRowMask &= ~bit;
+      lastRow = row;
+      rowsBaked++;
+    }
+
+    this.nextRowToBake = (lastRow + 1) % RADIANCE_GRID.TILE_ROWS;
+    this.totalRowBakes += rowsBaked;
+    if (this.dirtyRowMask === 0) this.totalFullBakes++;
+    this.bakedThisFrame = true;
+
+    const wraps = lastRow < firstRow;
+    this._bakeRect[0] = 0;
+    this._bakeRect[1] = wraps ? 0 : firstRow * RADIANCE_GRID.DIM_Z;
+    this._bakeRect[2] = RADIANCE_GRID.ATLAS_W;
+    this._bakeRect[3] = wraps ? RADIANCE_GRID.ATLAS_H : rowsBaked * RADIANCE_GRID.DIM_Z;
+    return this._bakeRect;
   }
 
   recordCameraRead(cameraMoved) {

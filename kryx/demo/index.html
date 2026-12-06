@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
-  <title>KRYX v0.6 — Sculpted Photoreal 3D Engine & Mobile Game SDK</title>
-  <meta name="description" content="KRYX v0.6 — сверхбыстрый фотореалистичный 3D-движок с детализированными скульптурными объектами, игровым персонажем под телефон и JS/TS/HTML Game SDK." />
+  <title>KRYX v0.7 — Modular Adaptive Photoreal 3D Engine & Mobile Game SDK</title>
+  <meta name="description" content="KRYX v0.7 — модульный адаптивный 3D-движок: кэши текстур, экономия заряда, динамическое разрешение и улучшенная графика." />
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <canvas id="kryx-canvas" aria-label="KRYX v0.6 3D Viewport"></canvas>
+  <canvas id="kryx-canvas" aria-label="KRYX v0.7 3D Viewport"></canvas>
 
   <button id="btn-show-hud" class="panel hud-restore" type="button">Показать HUD (H)</button>
 
@@ -52,7 +52,7 @@
       <div class="brand-row">
         <div class="brand-mark">
           <span class="brand-name">KRYX</span>
-          <span class="brand-tag">v0.6</span>
+          <span class="brand-tag">v0.7</span>
         </div>
         <div id="state-pill" class="state-pill">
           <span class="state-dot"></span>
@@ -117,6 +117,12 @@
             <button class="seg-btn active" data-quality="1" type="button">Balanced</button>
             <button class="seg-btn" data-quality="2" type="button">Ultra</button>
           </div>
+          <div class="segmented" id="power-group">
+            <button class="seg-btn active" data-power="auto" type="button">Авто</button>
+            <button class="seg-btn" data-power="saver" type="button">Заряд 30</button>
+            <button class="seg-btn" data-power="performance" type="button">Максимум</button>
+          </div>
+          <div class="control-meta"><span>FPS / разрешение</span><span id="val-power">60 · 100%</span></div>
         </div>
 
         <div>

@@ -856,3 +856,5 @@ body.player-mode .inspector-wrap {
     gap: 10px;
   }
 }
+
+.segmented + .segmented { margin-top: 7px; }

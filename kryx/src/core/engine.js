@@ -1,4 +1,4 @@
-// KRYX v0.5 High-Level Engine Orchestrator
+// KRYX v0.7 High-Level Engine Orchestrator
 // Event-Time Render Loop: wakes instantly on input/disturbance/player action, converges cleanly,
 // and suspends requestAnimationFrame completely in COLD_SLEEP (0% CPU, 0% GPU).
 // Includes built-in Playable 3D Pilgrim Character, Unified Input (Keyboard/Touch/Gamepad),
@@ -13,6 +13,7 @@ import { KryxPlayer } from './player.js';
 import { InputManager } from '../sdk/input.js';
 import { ProceduralAudio } from '../sdk/audio.js';
 import { KryxRenderer } from '../gpu/renderer.js';
+import { AdaptivePowerController, POWER_MODES } from './power.js';
 
 export class KryxEngine {
   constructor(canvas, options = {}) {
@@ -22,7 +23,54 @@ export class KryxEngine {
     this.equilibrium = new EquilibriumEngine(this.scene);
     this.radiance = new WorldRadianceCache(this.scene);
     this.profiler = new KryxProfiler();
-    this.renderer = new KryxRenderer(canvas, { quality: options.quality ?? 1 });
+
+    const lowPowerDevice = typeof navigator !== 'undefined' && (
+      (Number.isFinite(navigator.deviceMemory) && navigator.deviceMemory <= 4) ||
+      (Number.isFinite(navigator.hardwareConcurrency) && navigator.hardwareConcurrency <= 4)
+    );
+    const coarseMobile = typeof window !== 'undefined' && typeof window.matchMedia === 'function' &&
+      window.matchMedia('(pointer: coarse)').matches &&
+      (typeof screen === 'undefined' || Math.min(screen.width || 800, screen.height || 600) < 820);
+    const autoQuality = (lowPowerDevice || coarseMobile) ? 'eco' : 'balanced';
+    const initialQuality = options.quality ?? autoQuality;
+    const powerMode = options.powerMode ?? (options.powerSaver === true ? 'saver' : 'auto');
+
+    this.power = new AdaptivePowerController({
+      mode: POWER_MODES.includes(powerMode) ? powerMode : 'auto',
+      adaptive: options.adaptiveResolution !== false,
+      fpsCap: options.targetFPS ?? options.fps ?? 0,
+    });
+    const powerPreference = options.powerPreference ?? (
+      this.power.mode === 'performance' ? 'high-performance' :
+      this.power.mode === 'saver' ? 'low-power' : undefined
+    );
+    this.renderer = new KryxRenderer(canvas, {
+      quality: initialQuality,
+      powerPreference,
+      antialias: options.antialias,
+      failIfMajorPerformanceCaveat: options.failIfMajorPerformanceCaveat,
+      onContextLost: () => {
+        this._cancelScheduledFrame();
+        if (this.onStateChange) this.onStateChange('CONTEXT_LOST', this.profiler);
+      },
+      onContextRestored: () => {
+        if (this._disposed) return;
+        // Fresh GPU textures are empty even when the CPU cache epochs match.
+        this.radiance.invalidate();
+        this.renderer.rebuild();
+        this.resize();
+        this.wake();
+      },
+    });
+    this.power.setQualityProfile(this.renderer.qualityPreset);
+    this.power.onScaleChange = (scale) => {
+      if (this.renderer.setDynamicScale(scale)) {
+        this.resize();
+        this.equilibrium.invalidateConvergence();
+        this.wake();
+      }
+    };
+    this.renderer.setDynamicScale(this.power.scale);
 
     // v0.5 Playable Character + Unified Input + Zero-Asset Audio
     this.audio = new ProceduralAudio();
@@ -46,20 +94,73 @@ export class KryxEngine {
     this.onPlayerModeChange = options.onPlayerModeChange || null;
 
     this._running = false;
+    this._disposed = false;
     this._rafId = null;
+    this._timerId = null;
     this._lastFrameMs = 0;
+    this._lastPresentMs = 0;
+    this._battery = null;
+    this._pressureObserver = null;
+    this._batteryListeners = null;
     this._lastTelemetryMs = 0;
     this._lastEmittedState = null;
     this._keys = new Set();
     this._pickScratch = new Float32Array(3);
     this._updateHooks = [];
 
-    this.setQuality(options.quality ?? 1);
+    this.setQuality(initialQuality);
     this.resize();
     if (this.playerMode) {
       this._snapCameraToPlayer(true);
     }
     this._boundTick = this._tick.bind(this);
+    this._initPowerObservers();
+  }
+
+  _initPowerObservers() {
+    if (typeof navigator !== 'undefined' && typeof navigator.getBattery === 'function') {
+      navigator.getBattery().then((battery) => {
+        if (this._disposed) return;
+        this._battery = battery;
+        const update = () => this.power.setBattery({ level: battery.level, charging: battery.charging });
+        this._batteryListeners = {
+          update,
+          target: battery,
+        };
+        battery.addEventListener?.('levelchange', update);
+        battery.addEventListener?.('chargingchange', update);
+        update();
+      }).catch(() => {});
+    }
+
+    if (typeof globalThis !== 'undefined' && typeof globalThis.PressureObserver === 'function') {
+      try {
+        this._pressureObserver = new globalThis.PressureObserver((records) => {
+          if (this._disposed) return;
+          const last = records[records.length - 1];
+          if (last?.state) this.power.setThermalState(last.state);
+        }, { sampleRate: 1 });
+        const observed = this._pressureObserver.observe('cpu');
+        observed?.catch?.(() => {});
+      } catch {
+        this._pressureObserver = null;
+      }
+    }
+
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      this._visibilityHandler = () => {
+        if (document.hidden) {
+          this._cancelScheduledFrame();
+          this.input.resetVirtual();
+        } else if (this._running) {
+          this._lastFrameMs = performance.now();
+          this._lastPresentMs = 0;
+          this.power.resetSampling();
+          this.wake();
+        }
+      };
+      document.addEventListener('visibilitychange', this._visibilityHandler, false);
+    }
   }
 
   _snapCameraToPlayer(instant = false) {
@@ -83,28 +184,40 @@ export class KryxEngine {
   }
 
   start() {
-    if (this._running) return;
+    if (this._running || this._disposed) return;
     this._running = true;
+    this._lastPresentMs = 0;
     this.wake();
   }
 
   stop() {
     this._running = false;
+    this._cancelScheduledFrame();
+  }
+
+  _cancelScheduledFrame() {
     if (this._rafId !== null) {
       cancelAnimationFrame(this._rafId);
       this._rafId = null;
     }
+    if (this._timerId !== null) {
+      clearTimeout(this._timerId);
+      this._timerId = null;
+    }
+  }
+
+  get isFrameScheduled() {
+    return this._rafId !== null || this._timerId !== null;
   }
 
   /**
    * Wake the Event-Time loop from COLD_SLEEP immediately (0ms latency).
    */
   wake() {
-    if (!this._running) return;
-    if (this._rafId === null) {
-      this._lastFrameMs = performance.now();
-      this._rafId = requestAnimationFrame(this._boundTick);
-    }
+    if (!this._running || this.isFrameScheduled) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+    this._lastFrameMs = performance.now();
+    this._rafId = requestAnimationFrame(this._boundTick);
   }
 
   /**
@@ -119,9 +232,11 @@ export class KryxEngine {
   }
 
   resize() {
-    const rect = this.canvas.getBoundingClientRect();
-    const w = Math.max(1, Math.round(rect.width || this.canvas.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 800)));
-    const h = Math.max(1, Math.round(rect.height || this.canvas.clientHeight || (typeof window !== 'undefined' ? window.innerHeight : 600)));
+    const rect = typeof this.canvas.getBoundingClientRect === 'function'
+      ? this.canvas.getBoundingClientRect()
+      : null;
+    const w = Math.max(1, Math.round(rect?.width || this.canvas.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 800)));
+    const h = Math.max(1, Math.round(rect?.height || this.canvas.clientHeight || (typeof window !== 'undefined' ? window.innerHeight : 600)));
     const dpr = typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1;
     const changed = this.renderer.resize(w, h, dpr);
     if (changed) {
@@ -135,9 +250,41 @@ export class KryxEngine {
   setQuality(level) {
     this.renderer.setQuality(level);
     this.equilibrium.maxConvergenceFrames = this.renderer.qualityPreset.maxConvergence;
+    this.radiance.rowsPerFrame = this.renderer.qualityPreset.bakeRowsPerFrame;
+    this.power.setQualityProfile(this.renderer.qualityPreset);
     this.resize();
     this.equilibrium.invalidateConvergence();
     this.wake();
+  }
+
+  setPowerMode(mode) {
+    if (!this.power.setMode(mode)) return false;
+    this.wake();
+    return true;
+  }
+
+  setAdaptiveResolution(enabled) {
+    this.power.setAdaptive(enabled);
+    if (this.renderer.setDynamicScale(this.power.scale)) this.resize();
+    this.equilibrium.invalidateConvergence();
+    this.wake();
+  }
+
+  setTargetFPS(fps) {
+    const actual = this.power.setTargetFPS(fps);
+    this.wake();
+    return actual;
+  }
+
+  getPowerState() {
+    return {
+      ...this.power.getMetrics(),
+      effectiveRenderScale: this.renderer.getEffectiveRenderScale(),
+      renderWidth: this.renderer.renderW,
+      renderHeight: this.renderer.renderH,
+      textureCache: this.renderer.textureCache.getStats(),
+      materialCache: this.renderer.materialCache.getStats(),
+    };
   }
 
   /**
@@ -314,13 +461,42 @@ export class KryxEngine {
     }
   }
 
+  _scheduleNextFrame(nowMs) {
+    if (!this._running || this.isFrameScheduled) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+
+    // At low FPS, avoid waking the main thread on every 60/120 Hz vsync.
+    // A timer wakes just before the next deadline; rAF then presents in sync.
+    if (this.power.targetFps <= 30 && typeof setTimeout === 'function') {
+      const delay = this.power.nextDelay(performance.now(), this._lastPresentMs);
+      this._timerId = setTimeout(() => {
+        this._timerId = null;
+        if (!this._running || this._rafId !== null) return;
+        this._rafId = requestAnimationFrame(this._boundTick);
+      }, Math.max(0, delay - 8));
+    } else {
+      this._rafId = requestAnimationFrame(this._boundTick);
+    }
+  }
+
   _tick(nowMs) {
     this._rafId = null;
     if (!this._running) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+
+    // Sustained FPS cap: no simulation/GPU submission on skipped vsyncs.
+    if (!this.power.shouldRender(nowMs, this._lastPresentMs)) {
+      this._scheduleNextFrame(nowMs);
+      return;
+    }
 
     const cpuStart = performance.now();
-    const dt = Math.min(0.05, Math.max(0.001, (nowMs - this._lastFrameMs) * 0.001));
+    const elapsedMs = this._lastPresentMs > 0
+      ? Math.max(0.1, nowMs - this._lastPresentMs)
+      : 1000 / this.power.targetFps;
+    this._lastPresentMs = nowMs;
     this._lastFrameMs = nowMs;
+    const dt = Math.min(0.05, Math.max(0.001, elapsedMs * 0.001));
 
     const inputState = this.input.poll();
     let playerActive = false;
@@ -365,6 +541,11 @@ export class KryxEngine {
     });
 
     const cpuMs = performance.now() - cpuStart;
+    const powerScaleChanged = this.power.update({
+      cpuMs,
+      gpuMs: this.renderer.lastGpuMs,
+      frameMs: elapsedMs,
+    });
 
     this.profiler.recordFrame({
       nowMs,
@@ -381,6 +562,11 @@ export class KryxEngine {
       totalEnergy: this.equilibrium.totalEnergy,
       sceneDnaBytes: this.scene.byteLength,
       vramBytes: this.renderer.vramBytes,
+      targetFps: this.power.targetFps,
+      renderScale: this.renderer.getEffectiveRenderScale(),
+      powerMode: this.power.mode,
+      batteryLevel: this.power.batteryLevel,
+      thermalState: this.power.thermalState,
     });
 
     const stateChanged = state !== this._lastEmittedState;
@@ -399,7 +585,8 @@ export class KryxEngine {
       this.renderer.shadowDirty ||
       this.renderer.envDirty ||
       playerActive ||
-      dynamicSpinning;
+      dynamicSpinning ||
+      powerScaleChanged;
 
     if (state === ENGINE_STATES.COLD_SLEEP && !stillBusy && this._keys.size === 0) {
       this.profiler.drawCallsPerSec = 0;
@@ -409,7 +596,7 @@ export class KryxEngine {
       return;
     }
 
-    this._rafId = requestAnimationFrame(this._boundTick);
+    this._scheduleNextFrame(nowMs);
   }
 
   /**
@@ -447,15 +634,17 @@ export class KryxEngine {
     this.setAutoOrbit(true);
     const p1Start = performance.now();
     let p1CpuSum = 0;
+    let p1FpsSum = 0;
     let p1Samples = 0;
     await waitFrames(45, () => {
       this.camera.orbit(0.025, 0.0);
       this.wake();
       p1CpuSum += this.profiler.cpuMs;
+      p1FpsSum += this.profiler.fps;
       p1Samples++;
     });
     const p1Elapsed = performance.now() - p1Start;
-    const p1Fps = (45 * 1000) / Math.max(p1Elapsed, 1);
+    const p1Fps = p1Samples > 0 ? p1FpsSum / p1Samples : (45 * 1000) / Math.max(p1Elapsed, 1);
     const p1CacheRebuilds = this.radiance.totalRowBakes - bakesBefore;
     this.setAutoOrbit(false);
 
@@ -468,11 +657,15 @@ export class KryxEngine {
     }
     const p2Start = performance.now();
     let p2ScissorSum = 0;
+    let p2FpsSum = 0;
+    let p2Samples = 0;
     await waitFrames(36, () => {
       p2ScissorSum += this.equilibrium.scissorCoverage;
+      p2FpsSum += this.profiler.fps;
+      p2Samples++;
     });
     const p2Elapsed = performance.now() - p2Start;
-    const p2Fps = (36 * 1000) / Math.max(p2Elapsed, 1);
+    const p2Fps = p2Samples > 0 ? p2FpsSum / p2Samples : (36 * 1000) / Math.max(p2Elapsed, 1);
     const p2AvgScissorPct = (p2ScissorSum / 36) * 100;
     const p2Reflections = this.equilibrium.totalReflections;
 
@@ -501,7 +694,7 @@ export class KryxEngine {
           !this.radiance.isDirty &&
           !this.renderer.shadowDirty &&
           !this.renderer.envDirty &&
-          this._rafId === null;
+          !this.isFrameScheduled;
         if (sleeping) {
           settledFrames++;
           if (settledFrames >= 3) {
@@ -553,13 +746,40 @@ export class KryxEngine {
       logicArenaKB: +(arena.byteLength / 1024).toFixed(0),
       coldSleepVerified: idleState === ENGINE_STATES.COLD_SLEEP && idleDraws === 0 && rafHalted,
       idleDrawCalls: idleDraws,
+      powerMode: this.power.mode,
+      targetFps: this.power.targetFps,
+      adaptiveRenderScale: this.renderer.getEffectiveRenderScale(),
+      batteryLevel: this.power.batteryLevel,
+      thermalState: this.power.thermalState,
+      textureCacheEntries: this.renderer.textureCache.size,
+      materialCacheEntries: this.renderer.materialCache.size,
     };
   }
 
   dispose() {
+    if (this._disposed) return;
+    this._disposed = true;
     this.stop();
+    this._updateHooks.length = 0;
     this.input.dispose();
     this.audio.dispose();
+
+    if (this._pressureObserver) {
+      try { this._pressureObserver.disconnect(); } catch {}
+      this._pressureObserver = null;
+    }
+    if (this._battery && this._batteryListeners) {
+      const { target, update } = this._batteryListeners;
+      target.removeEventListener?.('levelchange', update);
+      target.removeEventListener?.('chargingchange', update);
+      this._batteryListeners = null;
+      this._battery = null;
+    }
+    if (this._visibilityHandler && typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this._visibilityHandler, false);
+      this._visibilityHandler = null;
+    }
+    this.power.onScaleChange = null;
     this.renderer.dispose();
   }
 }

@@ -25,6 +25,16 @@ import {
   WorldRadianceCache,
   RADIANCE_GRID,
   KryxMath,
+  LruCache,
+  TextureCache,
+  RenderTargetPool,
+  AdaptivePowerController,
+  QUALITY_PRESETS,
+  resolveQualityPreset,
+  estimateProfileBytes,
+  acquireProgram,
+  releaseProgram,
+  createTextureFromSource,
 } from '../src/index.js';
 import { RADIANCE_CACHE_FRAG } from '../src/shaders/radiance-cache.glsl.js';
 import { MATERIAL_FORGE_FRAG } from '../src/shaders/material-forge.glsl.js';
@@ -130,7 +140,7 @@ test('SceneDNA: ultra-compact binary size (< 1 KB) & strict epoch isolation', ()
   assert.equal(dna.lightingEpoch, l0 + 1);
 });
 
-test('Field-Atom v0.4 Compiler: sculpted basalt, arch, fjords, boulders, flora & water are 100% watertight', () => {
+test('Field-Atom Compiler: sculpted basalt, arch, fjords, boulders, flora & water are 100% watertight', () => {
   const compiled = compileSceneFieldAtoms();
   assert.ok(compiled.basaltInstances.count >= 100, `Expected >=100 basalt columns, got ${compiled.basaltInstances.count}`);
   assert.ok(compiled.boulderInstances.count >= 30, `Expected >=30 coastal boulders, got ${compiled.boulderInstances.count}`);
@@ -305,7 +315,7 @@ test('SpatialFieldArena: O(active) equilibrium sleep wakes ONLY localized impuls
   assert.equal(arena.activeCount, 0);
 });
 
-test('Shader Uniform Contract: every uniform referenced by KryxRenderer v0.5 exists in GLSL source', () => {
+test('Shader Uniform Contract: every uniform referenced by KryxRenderer exists in GLSL source', () => {
   const contracts = [
     {
       name: 'RADIANCE_CACHE_FRAG',
@@ -329,7 +339,7 @@ test('Shader Uniform Contract: every uniform referenced by KryxRenderer v0.5 exi
         'uViewProj', 'uLightViewProj', 'uDrawMode', 'uRingAngle', 'uTime',
         'uPlayerTransform', 'uPlayerAnim', 'uPlayerLight',
         'uMatAlbedo', 'uMatRelief', 'uRadianceIrrad', 'uRadianceDir', 'uShadowMap', 'uEnvCube',
-        'uCamPos', 'uViewport', 'uSun', 'uAtmo', 'uWaterRing', 'uModeParams',
+        'uCamPos', 'uViewport', 'uSun', 'uAtmo', 'uWaterRing', 'uModeParams', 'uShadowInvSize',
       ],
     },
     {
@@ -365,7 +375,7 @@ test('Shader Uniform Contract: every uniform referenced by KryxRenderer v0.5 exi
   }
 });
 
-test('v0.5 MeshBuilder Primitives & Wavefront .OBJ Loader produce watertight valid geometry', () => {
+test('MeshBuilder Primitives & Wavefront .OBJ Loader produce watertight valid geometry', () => {
   const b = new MeshBuilder();
   b.addSphere(0, 1.5, 0, 0.5, 14, 10, MATERIAL_IDS.BRONZE_GOLD);
   b.addCylinder(2.0, 0.5, 0, 0.25, 0.35, 1.0, 12, MATERIAL_IDS.BASALT);
@@ -404,7 +414,7 @@ test('v0.5 MeshBuilder Primitives & Wavefront .OBJ Loader produce watertight val
   assert.ok(Math.abs(minY) < 1e-4, `centerBottom must ground minY to 0, got ${minY}`);
 });
 
-test('v0.5 Playable Character (KryxPlayer): watertight manifold, collision, jump, water ripples & pulse', () => {
+test('Playable Character (KryxPlayer): watertight manifold, collision, jump, water ripples & pulse', () => {
   const playerMesh = buildPlayerGeometry();
   assertManifoldValid('playerManifold', playerMesh);
 
@@ -461,7 +471,7 @@ test('v0.5 Playable Character (KryxPlayer): watertight manifold, collision, jump
   assert.ok(cam.position[1] >= 0.4, 'Player follow camera must stay cleanly above water');
 });
 
-test('v0.5 Game SDK: InputManager, KryxGame Triggers, Collectibles & Analytical Raycaster', () => {
+test('Game SDK: InputManager, KryxGame Triggers, Collectibles & Analytical Raycaster', () => {
   const input = new InputManager();
   input.setVirtualStick(1.0, 1.0); // diagonal > length 1 -> must clamp to unit circle
   input.setVirtualButton('jump', true);
@@ -508,10 +518,10 @@ test('v0.5 Game SDK: InputManager, KryxGame Triggers, Collectibles & Analytical 
   assert.equal(dynamicCount, 0);
 });
 
-test('KryxRenderer v0.5 Zero-Flush Single-Pass Lifecycle: 1536² Shadow, Player Draw, Dynamic Relics & 0-Draw Cold Sleep', async () => {
+test('KryxRenderer v0.7 Adaptive Zero-Flush Lifecycle: Quality Resources, Player Draw, Dynamic Relics & Cold Sleep', async () => {
   const { KryxRenderer } = await import('../src/gpu/renderer.js');
 
-  assert.equal(SHADOW_MAP_SIZE, 1536, 'v0.5 Shadow field must be 1536x1536 for razor-sharp contact shadows');
+  assert.equal(SHADOW_MAP_SIZE, 1536, 'Ultra shadow field must be 1536x1536 for razor-sharp contact shadows');
   let fboBinds = [];
   let blitCalls = 0;
 
@@ -519,7 +529,7 @@ test('KryxRenderer v0.5 Zero-Flush Single-Pass Lifecycle: 1536² Shadow, Player 
     VERTEX_SHADER: 1, FRAGMENT_SHADER: 2, COMPILE_STATUS: 3, LINK_STATUS: 4,
     TEXTURE_2D: 5, TEXTURE_2D_ARRAY: 52, TEXTURE_CUBE_MAP: 53,
     TEXTURE_CUBE_MAP_POSITIVE_X: 60,
-    RGBA8: 6, RGBA: 7, UNSIGNED_BYTE: 8, NEAREST: 9, LINEAR: 10, LINEAR_MIPMAP_LINEAR: 54,
+    RGBA8: 6, RGBA: 7, UNSIGNED_BYTE: 8, NEAREST: 9, LINEAR: 10, LINEAR_MIPMAP_LINEAR: 54, MAX_TEXTURE_SIZE: 201,
     CLAMP_TO_EDGE: 11, REPEAT: 55, TEXTURE_MIN_FILTER: 12, TEXTURE_MAG_FILTER: 13,
     TEXTURE_WRAP_S: 14, TEXTURE_WRAP_T: 15, TEXTURE_WRAP_R: 56,
     RGBA16F: 19, HALF_FLOAT: 18, DEPTH_COMPONENT24: 20, DEPTH_COMPONENT: 21, UNSIGNED_INT: 22, UNSIGNED_SHORT: 23,
@@ -532,7 +542,7 @@ test('KryxRenderer v0.5 Zero-Flush Single-Pass Lifecycle: 1536² Shadow, Player 
     TEXTURE0: 100, TEXTURE1: 101, TEXTURE2: 102, TEXTURE3: 103, TEXTURE4: 104, TEXTURE5: 105,
     RENDERER: 200,
     getExtension: (n) => (n === 'EXT_color_buffer_float' ? {} : null),
-    getParameter: (p) => (p === 200 ? 'MockGL2-SinglePass-v05' : 0),
+    getParameter: (p) => (p === 200 ? 'MockGL2-SinglePass-v07' : p === 201 ? 4096 : 0),
     getShaderParameter: () => true,
     getProgramParameter: () => true,
     checkFramebufferStatus: () => 37,
@@ -562,7 +572,17 @@ test('KryxRenderer v0.5 Zero-Flush Single-Pass Lifecycle: 1536² Shadow, Player 
   const canvas = { width: 0, height: 0, getContext: () => mockGl };
   const renderer = new KryxRenderer(canvas);
   assert.equal(renderer.materialsForged, true, 'Geological materials must be forged once at startup');
+  assert.equal(renderer.shadowSize, 1024, 'Balanced must use a 1024² shadow target');
+  assert.equal(renderer.materialSize, 384, 'Balanced must use 384² material arrays');
+  assert.ok(renderer.vramBytes < 20 * 1024 * 1024, 'Balanced VRAM must stay below 20 MB');
+  assert.equal(renderer._materialForgeCount, 1, 'Balanced materials are forged exactly once at startup');
   renderer.setQuality(2);
+  assert.equal(renderer.shadowSize, SHADOW_MAP_SIZE, 'Ultra must restore the flagship 1536² shadow field');
+  assert.equal(renderer.materialSize, 512, 'Ultra must restore 512² geological materials');
+  assert.equal(renderer._materialForgeCount, 2, 'Ultra materials are forged once per quality profile');
+  renderer.setQuality(1);
+  assert.equal(renderer._materialForgeCount, 2, 'Returning to Balanced must reuse cached textures without re-forging');
+  assert.equal(renderer.materialCache.entries.get(renderer._activeMaterialKey).refs, 1, 'Active material textures stay pinned exactly once');
   renderer.resize(1920, 1080, 1);
 
   const dna = new SceneDNA();
@@ -615,5 +635,368 @@ test('KryxRenderer v0.5 Zero-Flush Single-Pass Lifecycle: 1536² Shadow, Player 
   assert.equal(renderer.shadowDirty, true);
   assert.equal(renderer.envDirty, true);
 
+  const dynamicBeforeRebuild = renderer.dynamicInstanceCount;
+  const forgeBeforeRebuild = renderer._materialForgeCount;
+  renderer.rebuild();
+  assert.equal(renderer.customMeshes.length, 1, 'Context rebuild must preserve custom world descriptors');
+  assert.equal(renderer.dynamicInstanceCount, dynamicBeforeRebuild, 'Context rebuild must preserve dynamic instances');
+  assert.equal(renderer._materialForgeCount, forgeBeforeRebuild + 1, 'Context rebuild must recreate lost GPU textures');
+  assert.equal(renderer.materialCache.entries.get(renderer._activeMaterialKey).refs, 1);
+
   renderer.dispose();
+});
+
+
+test('v0.7 LruCache: byte-budgeted eviction, pinning and deterministic disposal', () => {
+  const evicted = [];
+  const cache = new LruCache({
+    maxBytes: 10,
+    maxEntries: 2,
+    onEvict: (entry) => evicted.push(entry),
+  });
+
+  cache.set('a', { id: 'a' }, { bytes: 6 });
+  cache.set('b', { id: 'b' }, { bytes: 4 });
+  assert.equal(cache.get('a').id, 'a');
+  cache.set('c', { id: 'c' }, { bytes: 4 });
+
+  assert.equal(cache.has('b'), false, 'least-recently-used entry must be evicted');
+  assert.equal(cache.has('a'), true);
+  assert.equal(cache.byteLength, 10);
+  assert.ok(evicted.some((e) => e.key === 'b' && e.reason === 'evict'));
+
+  cache.acquire('pinned', () => ({ id: 'p' }), { bytes: 8 });
+  assert.equal(cache.get('pinned').id, 'p');
+  assert.equal(cache.entries.get('pinned').refs, 1);
+  cache.release('pinned');
+  cache.trim(4);
+  assert.ok(cache.byteLength <= 4);
+});
+
+test('v0.7 TextureCache: async loader de-duplication, cache hits and byte accounting', async () => {
+  let loads = 0;
+  const cache = new TextureCache({ maxBytes: 64, maxEntries: 4 });
+  const loader = async () => {
+    loads++;
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    return { width: 4, height: 4, bytes: 16 };
+  };
+
+  const [a, b] = await Promise.all([
+    cache.load('stone', loader, { bytes: 16 }),
+    cache.load('stone', loader, { bytes: 16 }),
+  ]);
+  assert.equal(a, b, 'concurrent loads must share one decoded texture');
+  assert.equal(loads, 1);
+  assert.equal(cache.get('stone'), a);
+  assert.equal(cache.byteLength, 16);
+  assert.ok(cache.getStats().hitRate > 0);
+  cache.delete('stone');
+  assert.equal(cache.byteLength, 0);
+});
+
+test('v0.7 AdaptivePowerController: battery, thermal, FPS caps and dynamic scale', () => {
+  const power = new AdaptivePowerController({ baseFps: 60, minScale: 0.55, maxScale: 1.0 });
+  assert.equal(power.targetFps, 60);
+  assert.equal(power.shouldRender(1000, 0), true);
+  assert.equal(power.shouldRender(1010, 1000), false);
+  assert.equal(power.shouldRender(1017, 1000), true);
+
+  power.setBattery({ level: 0.15, charging: false });
+  assert.equal(power.targetFps, 30, 'low battery must cap to 30 FPS');
+  assert.ok(power.scale <= 0.85, 'low battery must reduce fill-rate');
+
+  power.setThermalState('critical');
+  assert.equal(power.targetFps, 24, 'critical thermal pressure must reduce sustained work');
+
+  power.setBattery({ level: 1.0, charging: true });
+  power.setThermalState('nominal');
+  assert.equal(power.targetFps, 60);
+
+  power.setMode('saver');
+  assert.equal(power.targetFps, 30);
+  const before = power.scale;
+  for (let i = 0; i < 30; i++) power.update({ cpuMs: 20, frameMs: 42 });
+  assert.ok(power.scale < before, 'sustained over-budget frames must lower resolution');
+
+  power.setMode('performance');
+  power.setTargetFPS(45);
+  assert.equal(power.targetFps, 45);
+  assert.equal(power.nextDelay(1010, 1000) > 0, true);
+});
+
+test('v0.7 Quality profiles: real Eco VRAM/bandwidth savings and custom merge', () => {
+  const [eco, balanced, ultra] = QUALITY_PRESETS;
+  assert.ok(eco.shadowSize < balanced.shadowSize && balanced.shadowSize < ultra.shadowSize);
+  assert.ok(eco.materialSize < balanced.materialSize && balanced.materialSize < ultra.materialSize);
+  assert.ok(eco.environmentSize < balanced.environmentSize && balanced.environmentSize < ultra.environmentSize);
+  assert.equal(eco.targetFPS, 30);
+  assert.ok(estimateProfileBytes(eco, 0) < estimateProfileBytes(balanced, 0));
+  assert.ok(estimateProfileBytes(balanced, 0) < estimateProfileBytes(ultra, 0));
+  assert.equal(resolveQualityPreset({ id: 'eco', shadowSize: 900 }).shadowSize, 900);
+  const custom = resolveQualityPreset({ id: 'mobile-custom', qualityLevel: 0, shadowSize: 900 });
+  assert.equal(custom.id, 'mobile-custom');
+  assert.equal(custom.qualityLevel, 0, 'unknown custom ids must fall back to the requested quality level');
+  assert.equal(custom.shadowSize, 900);
+  assert.equal(custom.materialSize, eco.materialSize, 'custom profiles inherit the requested level defaults');
+});
+
+
+test('LruCache: LRU order, pinned over-budget resources and byte accounting', () => {
+  const cache = new LruCache({ maxBytes: 10, maxEntries: 2 });
+  cache.set('a', { id: 'a', bytes: 6 });
+  cache.set('b', { id: 'b' }, { bytes: 4 });
+  assert.equal(cache.get('a').id, 'a');
+  cache.set('c', { id: 'c' }, { bytes: 4 });
+  assert.equal(cache.has('b'), false, 'least-recently-used entry must be evicted');
+  assert.equal(cache.byteLength, 10);
+
+  const pinned = cache.acquire('pinned', () => ({ id: 'pinned' }), { bytes: 8 });
+  assert.equal(pinned.id, 'pinned');
+  assert.equal(cache.entries.get('pinned').refs, 1);
+  assert.equal(cache.has('a'), false, 'pinned acquisition evicts unpinned pressure');
+  assert.equal(cache.has('c'), false);
+  assert.equal(cache.byteLength, 8);
+
+  cache.set('too-big-transient', { id: 'x' }, { bytes: 20 });
+  assert.equal(cache.has('too-big-transient'), false, 'unpinned oversized values must not leak');
+  assert.equal(cache.has('pinned'), true, 'pinned resource survives an over-budget transient');
+  assert.equal(cache.byteLength, 8);
+
+  cache.release('pinned');
+  cache.trim(4);
+  assert.equal(cache.size, 0, 'released resource becomes evictable');
+  assert.equal(cache.byteLength, 0);
+});
+
+test('gl-utils: program cache is source-keyed and GPU texture eviction is deterministic', () => {
+  let nextProgram = 1;
+  const deletedPrograms = [];
+  const gl = {
+    VERTEX_SHADER: 1, FRAGMENT_SHADER: 2, COMPILE_STATUS: 3, LINK_STATUS: 4,
+    createShader: () => ({}),
+    shaderSource: () => {},
+    compileShader: () => {},
+    getShaderParameter: () => true,
+    getShaderInfoLog: () => '',
+    deleteShader: () => {},
+    createProgram: () => ({ id: nextProgram++ }),
+    attachShader: () => {},
+    linkProgram: () => {},
+    getProgramParameter: () => true,
+    getProgramInfoLog: () => '',
+    deleteProgram: (p) => deletedPrograms.push(p),
+  };
+
+  const first = acquireProgram(gl, 'vert-A', 'frag-A', 'shared-label');
+  const same = acquireProgram(gl, 'vert-A', 'frag-A', 'shared-label');
+  const different = acquireProgram(gl, 'vert-A', 'frag-B', 'shared-label');
+  assert.equal(first, same, 'identical source must share a program');
+  assert.notEqual(first, different, 'same label with different source must not alias');
+  releaseProgram(gl, first);
+  assert.equal(deletedPrograms.length, 0, 'shared program stays alive until final release');
+  releaseProgram(gl, same);
+  assert.deepEqual(deletedPrograms, [first]);
+  releaseProgram(gl, different);
+  assert.deepEqual(deletedPrograms, [first, different]);
+
+  let nextTexture = 1;
+  const deletedTextures = [];
+  const uploads = [];
+  const texGl = {
+    TEXTURE_2D: 10, RGBA8: 11, RGBA: 12, UNSIGNED_BYTE: 13,
+    TEXTURE_MIN_FILTER: 14, TEXTURE_MAG_FILTER: 15,
+    TEXTURE_WRAP_S: 16, TEXTURE_WRAP_T: 17,
+    LINEAR: 18, LINEAR_MIPMAP_LINEAR: 19, CLAMP_TO_EDGE: 20,
+    UNPACK_FLIP_Y_WEBGL: 21, UNPACK_PREMULTIPLY_ALPHA_WEBGL: 22,
+    createTexture: () => ({ id: nextTexture++ }),
+    deleteTexture: (t) => deletedTextures.push(t),
+    bindTexture: () => {},
+    texParameteri: () => {},
+    pixelStorei: () => {},
+    texImage2D: (...args) => uploads.push(args),
+    generateMipmap: () => {},
+  };
+  const direct = createTextureFromSource(texGl, { width: 16, height: 8 }, { mipmaps: false });
+  assert.equal(direct.width, 16);
+  assert.equal(direct.height, 8);
+  assert.equal(direct.bytes, 16 * 8 * 4);
+  assert.equal(uploads.length, 1);
+
+  const cache = new TextureCache({ gl: texGl, maxBytes: 1024, maxEntries: 4 });
+  const a = cache.acquireTexture('stone', { width: 16, height: 8 }, { mipmaps: false });
+  const b = cache.acquireTexture('stone', { width: 16, height: 8 }, { mipmaps: false });
+  assert.equal(a, b, 'texture cache must return the same GPU descriptor');
+  assert.equal(cache.entries.get('stone').refs, 2);
+  assert.equal(nextTexture, 3, 'cache hit must not allocate a second texture');
+  cache.release('stone');
+  cache.release('stone');
+  cache.trim(0);
+  assert.equal(deletedTextures.length, 1, 'eviction deletes exactly the owned GPU texture');
+  assert.equal(deletedTextures[0], a.texture);
+});
+
+test('AdaptivePowerController: 45 FPS cap keeps a 33/17/17 ms cadence on 60 Hz', () => {
+  const power = new AdaptivePowerController({ baseFps: 60 });
+  power.setTargetFPS(45);
+  let last = 0;
+  let renders = 0;
+  const start = 1000;
+  for (let i = 0; i < 180; i++) {
+    const now = start + i * (1000 / 60);
+    if (power.shouldRender(now, last)) {
+      renders++;
+      last = now;
+    }
+  }
+  assert.ok(renders >= 133 && renders <= 137, `45 FPS over 3 seconds should be ~135 renders, got ${renders}`);
+});
+
+test('AdaptivePowerController: capped frame pacing still recovers resolution from CPU headroom', () => {
+  const power = new AdaptivePowerController({
+    baseFps: 60,
+    minScale: 0.55,
+    maxScale: 1.0,
+    initialScale: 0.70,
+  });
+  for (let i = 0; i < 30 * 4; i++) {
+    power.update({ cpuMs: 1.0, frameMs: 1000 / 60 });
+  }
+  assert.ok(power.scale > 0.70, 'idle CPU headroom must allow scale recovery even at an exact FPS cap');
+
+  const saver = new AdaptivePowerController({ baseFps: 60, initialScale: 1.0 });
+  assert.equal(saver.setMode('saver'), true);
+  assert.ok(saver.scale <= 0.85, 'saver mode must immediately reduce fill-rate');
+});
+
+
+test('WorldRadianceCache: GPU restoration invalidates resident GI without changing scene laws', () => {
+  const cache = new WorldRadianceCache(new SceneDNA());
+  assert.ok(cache.consumeBakeRect() !== null);
+  assert.equal(cache.isDirty, false);
+  cache.invalidate();
+  assert.equal(cache.isDirty, true, 'fresh GPU textures must be marked dirty');
+  const rect = cache.consumeBakeRect();
+  assert.deepEqual(Array.from(rect), [0, 0, RADIANCE_GRID.ATLAS_W, RADIANCE_GRID.ATLAS_H]);
+  assert.equal(cache.isDirty, false);
+});
+
+test('RenderTargetPool: reuses matching targets and releases GPU resources under pressure', () => {
+  let created = 0;
+  const destroyed = [];
+  const pool = new RenderTargetPool({
+    maxBytes: 16,
+    maxEntries: 2,
+    createTarget: (w, h) => ({ id: ++created, width: w, height: h, bytes: 8 }),
+    destroyTarget: (target) => destroyed.push(target.id),
+  });
+  const a = pool.acquire(64, 64, { bytes: 8 });
+  const b = pool.acquire(64, 64, { bytes: 8 });
+  assert.equal(a, b, 'same dimensions/format must reuse one target');
+  assert.equal(created, 1);
+  pool.release(64, 64);
+  const c = pool.acquire(64, 64, { bytes: 8 });
+  assert.equal(c, a);
+  pool.release(64, 64);
+  const other = pool.acquire(128, 64, { bytes: 8 });
+  assert.notEqual(other, a);
+  assert.equal(pool.getStats().bytes, 16);
+  pool.clear();
+  assert.equal(destroyed.length, 2, 'both pooled targets are destroyed deterministically');
+});
+
+
+test('MeshBuilder: every procedural primitive is chainable for universal SDK code', () => {
+  const builder = new MeshBuilder();
+  assert.equal(builder.addBeveledBox(0, 0.5, 0, 0.5, 0.5, 0.5, 0.05, 1), builder);
+  assert.equal(builder.addLathe([[0.5, 0], [0.4, 1.0], [0.05, 1.2]], 12, 2), builder);
+  assert.equal(builder.addBoulder(0.6, 3, 1, 1), builder);
+  assert.equal(builder.addTerrain(4, 4, 2, 2, () => 0, 5), builder);
+  assert.equal(builder.addSphere(0, 0.5, 0, 0.5, 0.5, 0.5, 6, 8, 2), builder);
+  assert.equal(builder.addCylinder(0, 0.5, 0, 0.3, 0.4, 1.0, 8, 2), builder);
+  assert.equal(builder.addCone(0, 0.5, 0, 0.4, 1.0, 8, 2), builder);
+  assert.equal(builder.addStairs(0, 0, 0, 1, 1, 1, 4, 2), builder);
+  assert.equal(builder.addSweptTube([[0, 0, 0], [0, 1, 0]], 0.1, 6, 3), builder);
+  assert.equal(builder.addSculptedRock(0, 0.4, 0, 0.6, 0.4, 0.6, 1, 1), builder);
+  assert.equal(builder.addSculptedCloak(0, 2, 0, 0.3, 0.8, 1.2, 12, 4, 6, 0.1, 6), builder);
+  assert.equal(builder.addFlutedColumn(0, 0, 0, 0.4, 2, 10, 2), builder);
+  assert.equal(builder.translate(0, 0, 0), builder);
+  assert.equal(builder.addTri(0, 1, 2), builder);
+  assert.equal(builder.addQuad(0, 1, 2, 3), builder);
+  const mesh = builder.finish();
+  assert.ok(mesh.vertexCount > 0 && mesh.indexCount > 0);
+});
+
+
+test('TextureCache: clear invalidates in-flight loads without stale repopulation', async () => {
+  const cache = new TextureCache({ maxBytes: 1024, maxEntries: 4 });
+  let resolveLoad;
+  const pending = cache.load('slow', () => new Promise((resolve) => {
+    resolveLoad = resolve;
+  }), { bytes: 8 });
+
+  assert.equal(cache.getStats().inFlight, 1);
+  cache.clear('context-restore');
+  await Promise.resolve();
+  resolveLoad({ id: 'stale', bytes: 8 });
+  const value = await pending;
+  assert.equal(value.id, 'stale', 'caller still receives its loaded value');
+  assert.equal(cache.has('slow'), false, 'stale async result must not repopulate a cleared epoch');
+  assert.equal(cache.getStats().inFlight, 0);
+});
+
+test('TextureCache: context-restore clear skips deletion of foreign GPU handles', () => {
+  const deleted = [];
+  const gl = {
+    TEXTURE_2D: 1, RGBA8: 2, RGBA: 3, UNSIGNED_BYTE: 4,
+    TEXTURE_MIN_FILTER: 5, TEXTURE_MAG_FILTER: 6, TEXTURE_WRAP_S: 7, TEXTURE_WRAP_T: 8,
+    LINEAR: 9, LINEAR_MIPMAP_LINEAR: 10, CLAMP_TO_EDGE: 11,
+    UNPACK_FLIP_Y_WEBGL: 12, UNPACK_PREMULTIPLY_ALPHA_WEBGL: 13,
+    createTexture: () => ({}),
+    deleteTexture: (texture) => deleted.push(texture),
+    bindTexture: () => {},
+    texParameteri: () => {},
+    texImage2D: () => {},
+    pixelStorei: () => {},
+    generateMipmap: () => {},
+  };
+  const cache = new TextureCache({ gl, maxBytes: 1024, maxEntries: 2 });
+  cache.acquireTexture('stone', { width: 8, height: 8 }, { mipmaps: false });
+  cache.disposalEnabled = false;
+  cache.clear('context-restore');
+  assert.equal(deleted.length, 0, 'lost-context handles are owned by the browser, not deleted');
+
+  cache.disposalEnabled = true;
+  cache.acquireTexture('stone', { width: 8, height: 8 }, { mipmaps: false });
+  cache.clear();
+  assert.equal(deleted.length, 1, 'normal eviction still deterministically deletes live textures');
+});
+
+test('AdaptivePowerController: explicit performance and non-adaptive mode are deterministic', () => {
+  const power = new AdaptivePowerController({
+    mode: 'performance',
+    baseFps: 60,
+    minScale: 0.55,
+    maxScale: 1,
+    initialScale: 1,
+  });
+  power.setBattery({ level: 0.05, charging: false });
+  power.setThermalState('critical');
+  assert.equal(power.targetFps, 60, 'explicit performance mode keeps its requested FPS');
+  assert.equal(power.scaleCeiling, 1, 'explicit performance mode keeps full resolution ceiling');
+  assert.equal(power.isLowPower, true, 'telemetry still reports the physical constraint');
+
+  power.setMode('auto');
+  power.setThermalState('nominal');
+  power.setBattery({ level: 1, charging: true });
+  power.setAdaptive(false);
+  const scale = power.scale;
+  for (let i = 0; i < 120; i++) power.update({ cpuMs: 50, frameMs: 60 });
+  assert.equal(power.scale, scale, 'disabled adaptive resolution must not mutate render scale');
+
+  power.setBattery({ level: 0.1, charging: false });
+  power.setThermalState('critical');
+  assert.equal(power.targetFps, 24, 'battery/thermal policy still limits FPS with fixed resolution');
+  assert.equal(power.scale, 1, 'fixed-resolution mode must not silently reduce render scale');
+  assert.equal(power.scaleCeiling, 1);
 });
